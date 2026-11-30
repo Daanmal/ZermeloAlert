@@ -4,7 +4,7 @@ Zermelo Alert watches your Zermelo timetable and sends a notification to your ph
 
 It is a small program that runs on your own computer. You do not need to know how to program: you install one free program on your computer, download this app, and type two commands. Then you open the dashboard in your browser.
 
-> **Important:** in this setup, the app only checks your timetable while it is running. Your computer must be on, awake and online, and the terminal window must stay open. If the computer sleeps, no warnings arrive until you start the app again. For all-day warnings, run it on a device that stays on — see [Keeping it running](#keeping-it-running).
+> **Important:** in this setup, the app only checks your timetable while it is running. Your computer must be on, awake and online, and the terminal window must stay open. While the app is off or the computer is asleep, checks pause. When it runs again, it compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced. For all-day warnings, run it on a device that stays on — see [Keeping it running](#keeping-it-running).
 
 ## What it warns you about
 
@@ -179,12 +179,12 @@ The app ignores breaks, activities and meetings, and it does not warn about less
 
 ## Keeping it running
 
-A warning is only sent while the app is running, so:
+The app only checks the timetable while it is running, so:
 
 - Keep the terminal window open. Minimize it instead of closing it. You can close the browser tab; the app keeps running in the terminal.
-- Keep the computer awake and connected to the internet. A laptop with the lid closed usually goes to sleep and stops checking.
-- After a restart, open a terminal in the app folder and run `npm start` again. You do **not** need to run `npm install` again.
-- If you close the terminal or shut down the computer, you will miss any changes that happen while the app is off.
+- Keep the computer awake and connected to the internet. A laptop with the lid closed usually goes to sleep, which pauses the checks; when it wakes, the app resumes by itself.
+- After a shutdown, or if you closed the terminal, open a terminal in the app folder and run `npm start` again. You do **not** need to run `npm install` again.
+- While the app is off, warnings are delayed rather than lost: the first check compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced.
 
 For warnings throughout the day, run the app on something that stays on: an old laptop, a Raspberry Pi, a home server, or a small VPS. The [Linux service example](#run-it-permanently-on-linux-systemd) shows how to start it automatically on Linux.
 
@@ -204,8 +204,8 @@ For warnings throughout the day, run the app on something that stays on: an old 
 | Zermelo says the link code is invalid or expired | Get a fresh code from **Koppelingen → Koppel App**. If you are already connected, press **Use a new link code**; otherwise paste the new code into the form and press **Connect Zermelo**. Codes are single-use and short-lived. Check that the school name is the part before `.zportal.nl`. |
 | Zermelo says the token was rejected | The link expired or was revoked. Reconnect with a new link code; your warning settings stay. |
 | No warning when a lesson changes | Check that the warning type is ticked and saved. The lesson must not have started more than 15 minutes ago. The app must be running. Wait up to one check interval (60 seconds by default). |
-| The app stops when the computer sleeps | That is expected. Keep the computer awake or use an always-on device. |
-| I closed the terminal by accident | Open a terminal in the app folder and run `npm start` again. Warnings that happened while it was closed cannot be recovered. |
+| The app pauses when the computer sleeps | That is expected: the process is suspended. When the computer wakes, the next check catches up on lessons that are upcoming or started less than 15 minutes ago. Keep the computer awake or use an always-on device for checks while you are away. |
+| I closed the terminal by accident | Open a terminal in the app folder and run `npm start` again. The app reloads its saved timetable and can still warn about changes to lessons that are upcoming or started less than 15 minutes ago; lessons that started more than 15 minutes ago are not announced. |
 
 ## Privacy and safety
 
@@ -315,7 +315,7 @@ The suite covers cancellation, change and removal detection, the per-type switch
 
 ### Run it permanently on Linux (systemd)
 
-A cancellation is only caught while the process is running, so an always-on machine is the reliable option. After copying the app to `/opt/zermelo-alert` and running `npm ci --omit=dev` there, create the unit below.
+Checks only run while the process is running, so an always-on machine is the reliable option. Copy the app to `/opt/zermelo-alert`, make your Linux user the owner of that folder (`sudo chown -R your-user:your-user /opt/zermelo-alert`), and run `npm ci --omit=dev` there. Then create the unit below. Replace `your-user` with your Linux username, and if `command -v node` prints a path other than `/usr/bin/node`, put that path in `ExecStart`.
 
 ```ini
 # /etc/systemd/system/zermelo-alert.service
@@ -326,7 +326,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=zermelo
+User=your-user
 WorkingDirectory=/opt/zermelo-alert
 ExecStart=/usr/bin/node server/index.js
 Environment=HOST=127.0.0.1
