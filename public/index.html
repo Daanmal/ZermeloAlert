@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zermelo Alert</title>
+    <meta name="description" content="Push warnings when a Zermelo lesson is cancelled, changed or removed." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <h1>Zermelo Alert</h1>
+            <p class="tagline">Push warnings when a lesson is cancelled, changed or removed</p>
+          </div>
+        </div>
+        <div id="status-pill" class="pill" role="status" aria-live="polite">Loading…</div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <div class="column side">
+        <section class="card" aria-labelledby="connection-title">
+          <div class="card-head">
+            <h2 id="connection-title">Zermelo connection</h2>
+          </div>
+
+          <div id="connection-connected" hidden>
+            <p class="who" id="connection-who"></p>
+            <p class="meta" id="connection-meta"></p>
+            <p class="hint warn" id="connection-expiring" hidden></p>
+            <div class="connection-actions">
+              <button class="btn subtle" id="disconnect-button" type="button">Disconnect</button>
+              <button class="btn subtle" id="reconnect-button" type="button">Use a new link code</button>
+            </div>
+          </div>
+
+          <form id="connect-form" class="stack">
+            <label class="field">
+              <span>School</span>
+              <span class="input-suffix">
+                <input
+                  id="school"
+                  name="school"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="mijnschool"
+                  required
+                />
+                <span class="suffix">.zportal.nl</span>
+              </span>
+            </label>
+
+            <label class="field">
+              <span>Link code</span>
+              <input
+                id="code"
+                name="code"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="123 456 789 012"
+                required
+              />
+            </label>
+
+            <p class="hint">
+              In the Zermelo portal open <strong>Koppelingen → Koppel App</strong>.
+              <a id="portal-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the portal</a>
+              The code stays valid for about a year.
+            </p>
+
+            <button class="btn primary" type="submit" id="connect-button">Connect Zermelo</button>
+            <p class="error" id="connect-error" role="alert" hidden></p>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="notify-title">
+          <div class="card-head">
+            <h2 id="notify-title">Push warnings</h2>
+          </div>
+
+          <form id="notify-form" class="stack">
+            <label class="switch">
+              <input type="checkbox" id="notify-enabled" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span>Send push warnings</span>
+            </label>
+
+            <fieldset class="events">
+              <legend>Warn me about</legend>
+              <label class="check"><input type="checkbox" id="event-cancelled" /> Cancelled lessons</label>
+              <label class="check"><input type="checkbox" id="event-removed" /> Removed lessons</label>
+              <label class="check"><input type="checkbox" id="event-time" /> Time changes</label>
+              <label class="check"><input type="checkbox" id="event-room" /> Room changes</label>
+              <label class="check"><input type="checkbox" id="event-teacher" /> Teacher changes</label>
+              <label class="check"><input type="checkbox" id="event-group" /> Group changes</label>
+            </fieldset>
+
+            <label class="field">
+              <span>ntfy topic</span>
+              <span class="input-row">
+                <input
+                  id="notify-topic"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="zermelo-alert-4f8c1a"
+                />
+                <button class="btn subtle" type="button" id="generate-topic">Generate</button>
+              </span>
+            </label>
+
+            <details class="advanced">
+              <summary>Advanced</summary>
+              <label class="field">
+                <span>ntfy server</span>
+                <input id="notify-server" type="url" placeholder="https://ntfy.sh" />
+              </label>
+            </details>
+
+            <p class="hint">
+              Subscribe to your topic in the ntfy app on your phone (or the web app).
+              <a id="ntfy-link" href="https://docs.ntfy.sh/" target="_blank" rel="noopener noreferrer">How ntfy works</a>
+            </p>
+
+            <div class="actions">
+              <button class="btn primary" type="submit">Save</button>
+              <button class="btn" type="button" id="test-button">Send test</button>
+            </div>
+            <p class="error" id="notify-error" role="alert" hidden></p>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="watch-title">
+          <div class="card-head">
+            <h2 id="watch-title">Watcher</h2>
+          </div>
+
+          <dl class="stats">
+            <div>
+              <dt>Checks</dt>
+              <dd id="poll-every">every 60 s</dd>
+            </div>
+            <div>
+              <dt>Last check</dt>
+              <dd id="last-check">never</dd>
+            </div>
+            <div>
+              <dt>Warnings sent</dt>
+              <dd id="warning-count">0</dd>
+            </div>
+          </dl>
+
+          <div class="stack">
+            <label class="field">
+              <span>Check every</span>
+              <select id="poll-interval"></select>
+            </label>
+            <button class="btn" type="button" id="check-button">Check now</button>
+          </div>
+          <p class="error" id="watch-error" role="alert" hidden></p>
+        </section>
+      </div>
+
+      <div class="column main">
+        <section class="card" aria-labelledby="schedule-title">
+          <div class="card-head">
+            <h2 id="schedule-title">Timetable</h2>
+            <span class="meta" id="schedule-range"></span>
+          </div>
+          <p class="hint" id="schedule-note" hidden>
+            The timetable you connect with is the baseline. New cancellations, changes and removals are announced.
+          </p>
+          <div id="schedule"></div>
+        </section>
+
+        <section class="card" aria-labelledby="history-title">
+          <div class="card-head">
+            <h2 id="history-title">Warnings</h2>
+          </div>
+          <ul class="history-list" id="history"></ul>
+        </section>
+      </div>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

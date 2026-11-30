@@ -1,0 +1,1187 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import { DEFAULT_EVENTS, Store } from '../server/store.js'
+import { Watcher, isAlertable, isAlertableLesson, planAlerts } from '../server/watcher.js'
+
+const NOW = 1_800_000_000
+
+function lesson(overrides = {}) {
+  return {
+    key: 'a',
+    subject: 'Nederlands',
+    start: NOW + 3600,
+    end: NOW + 7200,
+    type: 'lesson',
+    cancelled: true,
+    teachers: ['Jansen'],
+    locations: ['204'],
+    groups: ['2A'],
+    ...overrides,
+  }
+}
+
+/** A record as the watcher wrote it on an earlier poll. */
+function known(overrides = {}) {
+  const record = {
+    cancelled: false,
+    removed: false,
+    start: NOW + 3600,
+    end: NOW + 7200,
+    teachers: ['Jansen'],
+    locations: ['204'],
+    groups: ['2A'],
+    lastSeen: NOW - 60,
+    pending: [],
+    ...overrides,
+  }
+  record.snapshot = overrides.snapshot ?? {
+    key: 'a',
+    subject: 'Nederlands',
+    start: record.start,
+    end: record.end,
+    teachers: record.teachers,
+    locations: record.locations,
+    groups: record.groups,
+    type: 'lesson',
+    cancelled: record.cancelled,
+    changeDescription: null,
+    schedulerRemark: null,
+  }
+  return record
+}
+
+/** A raw appointment as the Zermelo API returns it. */
+function apiAppointment(overrides = {}) {
+  return {
+    id: 1,
+    appointmentInstance: 'a',
+    start: NOW + 3600,
+    end: NOW + 7200,
+    subjects: ['Nederlands'],
+    teachers: ['Jansen'],
+    locations: ['204'],
+    groups: ['2A'],
+    type: 'lesson',
+    cancelled: false,
+    valid: true,
+    lastModified: 100,
+    ...overrides,
+  }
+}
+
+function harness({
+  appointments,
+  notifications = {
+    enabled: true,
+    topic: 'test-topic',
+    baseUrl: 'https://ntfy.sh',
+    events: { ...DEFAULT_EVENTS },
+  },
+}) {
+  const state = {
+    connection: {
+      accessToken: 'token',
+      userCode: 'u1',
+      portalUrl: 'https://school.zportal.nl',
+      school: 'school',
+      host: 'school.zportal.nl',
+    },
+    notifications,
+    appointments: {},
+    lessons: [],
+    alerts: [],
+    baselineAt: null,
+    lastCheckAt: null,
+    lastError: null,
+  }
+
+  const store = {
+    get: () => state,
+    save: () => state,
+  }
+
+  const sent = []
+  const notifier = {
+    async sendAlert(payload) {
+      if (notifier.fail) throw new Error('ntfy is down')
+      sent.push(payload)
+      notifier.onSend?.(payload, sent.length)
+    },
+    fail: false,
+    onSend: null,
+  }
+
+  const client = {
+    async getAppointments() {
+      return typeof appointments === 'function' ? appointments() : appointments
+    },
+    async refresh() {
+      throw new Error('No refresh token')
+    },
+  }
+
+  const watcher = new Watcher({
+    store,
+    clientFactory: () => client,
+    notifier,
+    pollMs: 60_000,
+    timeZone: 'Europe/Amsterdam',
+    now: () => NOW * 1000,
+    logger: { warn() {} },
+  })
+
+  return { state, watcher, sent, notifier, store }
+}
+
+describe('planAlerts', () => {
+  it('records the timetable without warning on the baseline check', () => {
+    const { alerts, next } = planAlerts({ lessons: [lesson()], previous: {}, baseline: false, nowSeconds: NOW })
+
+    assert.equal(alerts.length, 0)
+    assert.equal(next.a.cancelled, true)
+    assert.deepEqual(next.a.pending, [], 'a cancellation present at connect counts as announced')
+    assert.deepEqual(next.a.locations, ['204'])
+  })
+
+  it('stays quiet about baseline cancellations on the following check', () => {
+    const baseline = planAlerts({ lessons: [lesson()], previous: {}, baseline: false, nowSeconds: NOW })
+    const followUp = planAlerts({
+      lessons: [lesson()],
+      previous: baseline.next,
+      baseline: true,
+      nowSeconds: NOW + 60,
+    })
+
+    assert.equal(followUp.alerts.length, 0)
+  })
+
+  it('warns when a known lesson becomes cancelled', () => {
+    const { alerts, next } = planAlerts({
+      lessons: [lesson()],
+      previous: { a: known() },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+    assert.equal(alerts[0].lesson.key, 'a')
+    assert.deepEqual(
+      alerts[0].events.map((event) => event.kind),
+      ['cancelled'],
+    )
+    assert.equal(next.a.pending.length, 1, 'the event waits until the warning is delivered')
+  })
+
+  it('does not warn twice about the same cancellation', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson()],
+      previous: { a: known({ cancelled: true }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+  })
+
+  it('retries a warning that was never delivered', () => {
+    const pending = [{ kind: 'cancelled', since: NOW - 60 }]
+    const { alerts } = planAlerts({
+      lessons: [lesson()],
+      previous: { a: known({ cancelled: true, pending }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+    assert.equal(alerts[0].events[0].since, NOW - 60, 'a retry keeps its original identity')
+  })
+
+  it('warns about a lesson that shows up already cancelled after the baseline', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson({ key: 'b' })],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+  })
+
+  it('warns about room, teacher, time and group changes', () => {
+    const cases = [
+      { overrides: { locations: ['112'] }, kind: 'room' },
+      { overrides: { teachers: ['De Vries'] }, kind: 'teacher' },
+      { overrides: { start: NOW + 5400, end: NOW + 9000 }, kind: 'time' },
+      { overrides: { groups: ['2B'] }, kind: 'group' },
+    ]
+
+    for (const { overrides, kind } of cases) {
+      const { alerts } = planAlerts({
+        lessons: [lesson({ cancelled: false, ...overrides })],
+        previous: { a: known() },
+        baseline: true,
+        nowSeconds: NOW,
+      })
+
+      assert.equal(alerts.length, 1, kind)
+      assert.deepEqual(
+        alerts[0].events.map((event) => event.kind),
+        [kind],
+      )
+    }
+  })
+
+  it('keeps the old and new value of every change', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson({ cancelled: false, start: NOW + 5400, end: NOW + 9000, locations: ['112'] })],
+      previous: { a: known() },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    const time = alerts[0].events.find((event) => event.kind === 'time')
+    const room = alerts[0].events.find((event) => event.kind === 'room')
+    assert.deepEqual(time.from, { start: NOW + 3600, end: NOW + 7200 })
+    assert.deepEqual(time.to, { start: NOW + 5400, end: NOW + 9000 })
+    assert.deepEqual(room.from, ['204'])
+    assert.deepEqual(room.to, ['112'])
+  })
+
+  it('merges several changes to one lesson into one warning', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson({ cancelled: false, locations: ['112'], teachers: ['De Vries'] })],
+      previous: { a: known() },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+    assert.deepEqual(
+      alerts[0].events.map((event) => event.kind),
+      ['room', 'teacher'],
+    )
+  })
+
+  it('forgets changes of a warning type that is switched off', () => {
+    const changed = lesson({ cancelled: false, locations: ['112'] })
+    const off = planAlerts({
+      lessons: [changed],
+      previous: { a: known() },
+      baseline: true,
+      nowSeconds: NOW,
+      enabled: { ...DEFAULT_EVENTS, room: false },
+    })
+
+    assert.equal(off.alerts.length, 0)
+    assert.deepEqual(off.next.a.pending, [])
+    assert.deepEqual(off.next.a.locations, ['112'])
+
+    const onAgain = planAlerts({
+      lessons: [changed],
+      previous: off.next,
+      baseline: true,
+      nowSeconds: NOW + 60,
+      enabled: DEFAULT_EVENTS,
+    })
+
+    assert.equal(onAgain.alerts.length, 0, 'a switched-off warning must not be replayed')
+  })
+
+  it('drops a change that reverted before it was delivered', () => {
+    const pending = [{ kind: 'room', since: NOW - 60, from: ['204'], to: ['999'] }]
+    const { alerts, next } = planAlerts({
+      lessons: [lesson({ cancelled: false, locations: ['204'] })],
+      previous: { a: known({ locations: ['999'], pending }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+    assert.deepEqual(next.a.pending, [])
+  })
+
+  it('lets a cancellation supersede a pending change', () => {
+    const pending = [{ kind: 'room', since: NOW - 60, from: ['204'], to: ['112'] }]
+    const { alerts } = planAlerts({
+      lessons: [lesson()],
+      previous: { a: known({ locations: ['112'], pending }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+    assert.deepEqual(
+      alerts[0].events.map((event) => event.kind),
+      ['cancelled'],
+    )
+  })
+
+  it('drops a pending cancellation when the lesson is restored', () => {
+    const pending = [{ kind: 'cancelled', since: NOW - 60 }]
+    const { alerts } = planAlerts({
+      lessons: [lesson({ cancelled: false })],
+      previous: { a: known({ cancelled: true, pending }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+  })
+
+  it('warns again when a restored lesson is cancelled a second time', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson()],
+      previous: { a: known({ cancelled: false }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+  })
+
+  it('adopts records from an older version without announcing every field', () => {
+    const oldRecord = { cancelled: false, start: NOW + 3600, lastSeen: NOW - 60, notified: false }
+    const { alerts, next } = planAlerts({
+      lessons: [lesson({ cancelled: false, locations: ['999'], teachers: ['Bakker'] })],
+      previous: { a: oldRecord },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+    assert.deepEqual(next.a.locations, ['999'])
+    assert.deepEqual(next.a.teachers, ['Bakker'])
+  })
+
+  it('ignores changes to lessons that already started', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson({ cancelled: false, start: NOW - 3600, locations: ['112'] })],
+      previous: { a: known({ start: NOW - 3600 }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+  })
+
+  it('ignores cancellations of lessons that already started', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson({ start: NOW - 3600 })],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+  })
+
+  it('ignores appointment types that are not lessons', () => {
+    for (const type of ['interlude', 'activity', 'meeting', 'talk']) {
+      const { alerts } = planAlerts({
+        lessons: [lesson({ type })],
+        previous: {},
+        baseline: true,
+        nowSeconds: NOW,
+      })
+      assert.equal(alerts.length, 0, `type ${type}`)
+    }
+  })
+
+  it('warns about cancelled exams', () => {
+    const { alerts } = planAlerts({
+      lessons: [lesson({ key: 'exam', type: 'exam' })],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+  })
+
+  it('warns when a known lesson disappears, with its last known details', () => {
+    const { alerts, next } = planAlerts({
+      lessons: [],
+      previous: { a: known() },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+    assert.equal(alerts[0].lesson.subject, 'Nederlands')
+    assert.equal(alerts[0].lesson.start, NOW + 3600)
+    assert.deepEqual(alerts[0].lesson.teachers, ['Jansen'])
+    assert.deepEqual(
+      alerts[0].events.map((event) => event.kind),
+      ['removed'],
+    )
+    assert.equal(next.a.removed, true)
+    assert.equal(next.a.pending.length, 1)
+  })
+
+  it('warns immediately when only a few lessons disappear', () => {
+    const previous = Object.fromEntries(['a', 'b', 'c', 'd'].map((key) => [key, known()]))
+    const { alerts } = planAlerts({ lessons: [], previous, baseline: true, nowSeconds: NOW })
+
+    assert.equal(alerts.length, 4)
+  })
+
+  it('confirms a mass disappearance on the next check', () => {
+    const previous = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((key) => [key, known()]))
+    const first = planAlerts({ lessons: [], previous, baseline: true, nowSeconds: NOW })
+
+    assert.equal(first.alerts.length, 0, 'the first missing check must not flood the phone')
+    assert.equal(first.next.a.removed, false)
+    assert.equal(first.next.a.missingAt, NOW)
+
+    const second = planAlerts({ lessons: [], previous: first.next, baseline: true, nowSeconds: NOW + 60 })
+
+    assert.equal(second.alerts.length, 5)
+    assert.equal(second.next.a.removed, true)
+    assert.equal(second.next.a.pending.length, 1)
+    assert.equal(second.next.a.pending[0].since, NOW, 'the removal keeps the time it went missing')
+  })
+
+  it('does not warn when a mass disappearance turns out to be temporary', () => {
+    const previous = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((key) => [key, known()]))
+    const held = planAlerts({ lessons: [], previous, baseline: true, nowSeconds: NOW }).next
+    const lessons = ['a', 'b', 'c', 'd', 'e'].map((key) => lesson({ key, cancelled: false }))
+    const { alerts, next } = planAlerts({ lessons, previous: held, baseline: true, nowSeconds: NOW + 60 })
+
+    assert.equal(alerts.length, 0)
+    assert.equal(next.a.removed, false)
+    assert.equal(next.a.missingAt, null)
+  })
+
+  it('does not warn twice about the same removal', () => {
+    const first = planAlerts({ lessons: [], previous: { a: known() }, baseline: true, nowSeconds: NOW })
+    const delivered = { ...first.next.a, pending: [], batchId: null }
+    const second = planAlerts({ lessons: [], previous: { a: delivered }, baseline: true, nowSeconds: NOW + 60 })
+
+    assert.equal(second.alerts.length, 0)
+  })
+
+  it('retries a removal that was never delivered', () => {
+    const pending = [{ kind: 'removed', since: NOW - 60 }]
+    const { alerts } = planAlerts({
+      lessons: [],
+      previous: { a: known({ removed: true, pending }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 1)
+    assert.equal(alerts[0].events[0].since, NOW - 60)
+  })
+
+  it('forgets a removal when its warning type is switched off', () => {
+    const off = planAlerts({
+      lessons: [],
+      previous: { a: known() },
+      baseline: true,
+      nowSeconds: NOW,
+      enabled: { ...DEFAULT_EVENTS, removed: false },
+    })
+
+    assert.equal(off.alerts.length, 0)
+    assert.equal(off.next.a.removed, true)
+    assert.deepEqual(off.next.a.pending, [])
+
+    const onAgain = planAlerts({
+      lessons: [],
+      previous: off.next,
+      baseline: true,
+      nowSeconds: NOW + 60,
+      enabled: DEFAULT_EVENTS,
+    })
+
+    assert.equal(onAgain.alerts.length, 0, 'a switched-off removal must not be replayed')
+  })
+
+  it('does not warn when a cancelled lesson disappears', () => {
+    const { alerts } = planAlerts({
+      lessons: [],
+      previous: { a: known({ cancelled: true }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+  })
+
+  it('does not warn when a past lesson or another appointment type disappears', () => {
+    const base = known().snapshot
+    const past = known({ snapshot: { ...base, start: NOW - 3600 } })
+    const other = known({ snapshot: { ...base, type: 'break' } })
+
+    assert.equal(planAlerts({ lessons: [], previous: { a: past }, baseline: true, nowSeconds: NOW }).alerts.length, 0)
+    assert.equal(
+      planAlerts({ lessons: [], previous: { b: other }, baseline: true, nowSeconds: NOW }).alerts.length,
+      0,
+    )
+  })
+
+  it('drops a pending removal when the lesson comes back', () => {
+    const pending = [{ kind: 'removed', since: NOW - 60 }]
+    const { alerts, next } = planAlerts({
+      lessons: [lesson({ cancelled: false })],
+      previous: { a: known({ removed: true, pending }) },
+      baseline: true,
+      nowSeconds: NOW,
+    })
+
+    assert.equal(alerts.length, 0)
+    assert.equal(next.a.removed, false)
+    assert.deepEqual(next.a.pending, [])
+  })
+
+  it('adopts a vanished old record without inventing a removal', () => {
+    const old = { cancelled: false, start: NOW + 3600, lastSeen: NOW - 60 }
+    const { alerts, next } = planAlerts({ lessons: [], previous: { a: old }, baseline: true, nowSeconds: NOW })
+
+    assert.equal(alerts.length, 0)
+    assert.equal(next.a.removed, true)
+  })
+
+  it('remembers vanished lessons for a while, then forgets them', () => {
+    const previous = { a: known({ lastSeen: NOW - 60 }) }
+    const soon = planAlerts({ lessons: [], previous, baseline: true, nowSeconds: NOW })
+    assert.ok(soon.next.a, 'a moved lesson should stay remembered for a moment')
+
+    const later = planAlerts({ lessons: [], previous, baseline: true, nowSeconds: NOW + 4 * 86_400 })
+    assert.equal(later.next.a, undefined)
+  })
+})
+
+describe('isAlertable', () => {
+  it('needs a cancellation inside the alert window', () => {
+    assert.equal(isAlertable(lesson(), NOW), true)
+    assert.equal(isAlertable(lesson({ cancelled: false }), NOW), false)
+    assert.equal(isAlertable(lesson({ start: NOW - 16 * 60 }), NOW), false)
+    assert.equal(isAlertable(lesson({ start: NOW - 5 * 60 }), NOW), true)
+  })
+
+  it('treats lessons and exams as alertable, whatever their cancellation state', () => {
+    assert.equal(isAlertableLesson(lesson({ cancelled: false }), NOW), true)
+    assert.equal(isAlertableLesson(lesson({ type: 'exam', cancelled: false }), NOW), true)
+    assert.equal(isAlertableLesson(lesson({ type: 'break', cancelled: false }), NOW), false)
+    assert.equal(isAlertableLesson(lesson({ start: NOW - 16 * 60 }), NOW), false)
+  })
+})
+
+describe('Watcher', () => {
+  it('baselines on the first check, then sends exactly one warning', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+
+    const first = await watcher.check('test')
+    assert.equal(first.ok, true)
+    assert.equal(first.alerts, 0)
+    assert.equal(sent.length, 0)
+    assert.equal(typeof state.baselineAt, 'number')
+    assert.equal(state.lessons.length, 1)
+
+    appointments[0] = apiAppointment({
+      id: 2,
+      cancelled: true,
+      lastModified: 200,
+      changeDescription: 'Uitval: docent afwezig',
+    })
+    const second = await watcher.check('test')
+    assert.equal(second.ok, true)
+    assert.equal(second.alerts, 1)
+    assert.equal(second.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'Lesson cancelled: Nederlands')
+    assert.match(sent[0].message, /is cancelled/)
+    assert.match(sent[0].message, /204/)
+    assert.match(sent[0].message, /School note: Uitval: docent afwezig/)
+    assert.equal(sent[0].events[0].kind, 'cancelled')
+
+    assert.equal(state.stats.warningsSent, 1)
+    assert.equal(state.appointments.a.pending.length, 0)
+
+    const third = await watcher.check('test')
+    assert.equal(third.alerts, 0)
+    assert.equal(sent.length, 1)
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].delivered, true)
+    assert.equal(state.alerts[0].title, 'Lesson cancelled: Nederlands')
+    assert.equal(state.stats.warningsSent, 1, 'a duplicate check must not count as a warning')
+  })
+
+  it('sends one alert listing every change to the lesson', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({
+      id: 2,
+      locations: ['112'],
+      teachers: ['De Vries'],
+      lastModified: 200,
+      changeDescription: 'Lokaal en docent gewijzigd',
+    })
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 1)
+    assert.equal(result.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'Lesson changed: Nederlands')
+    assert.match(sent[0].message, /Room: 204 → 112/)
+    assert.match(sent[0].message, /Teacher: Jansen → De Vries/)
+    assert.match(sent[0].message, /School note: Lokaal en docent gewijzigd/)
+    assert.equal(sent[0].events.filter((event) => event.text).length, 2)
+    assert.equal(state.alerts[0].title, 'Lesson changed: Nederlands')
+    assert.equal(state.stats.warningsSent, 1)
+  })
+
+  it('sends one alert when a lesson disappears', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+    await watcher.check('test')
+
+    appointments.length = 0
+    const removed = await watcher.check('test')
+
+    assert.equal(removed.alerts, 1)
+    assert.equal(removed.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'Lesson removed: Nederlands')
+    assert.match(sent[0].message, /was removed from the timetable/)
+    assert.match(sent[0].message, /204/)
+    assert.equal(state.alerts[0].title, 'Lesson removed: Nederlands')
+    assert.deepEqual(
+      state.alerts[0].events.map((event) => event.kind),
+      ['removed'],
+    )
+    assert.equal(state.appointments.a.removed, true)
+    assert.equal(state.appointments.a.pending.length, 0)
+
+    const next = await watcher.check('test')
+    assert.equal(next.alerts, 0)
+    assert.equal(sent.length, 1)
+    assert.equal(state.alerts.length, 1)
+  })
+
+  it('retries a removal when sending fails', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    await watcher.check('test')
+
+    notifier.fail = true
+    appointments.length = 0
+    const failed = await watcher.check('test')
+
+    assert.equal(failed.delivered, 0)
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.appointments.a.pending.length, 1)
+
+    notifier.fail = false
+    const retried = await watcher.check('test')
+
+    assert.equal(retried.delivered, 1)
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].attempts, 2)
+    assert.equal(sent.length, 1)
+    assert.equal(state.appointments.a.pending.length, 0)
+  })
+
+  it('keeps the failed removal row when the lesson comes back with a change', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    await watcher.check('test')
+
+    notifier.fail = true
+    appointments.length = 0
+    await watcher.check('test')
+
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].title, 'Lesson removed: Nederlands')
+    assert.equal(state.alerts[0].delivered, false)
+
+    notifier.fail = false
+    appointments.push(apiAppointment({ id: 2, locations: ['112'], lastModified: 300 }))
+    const returned = await watcher.check('test')
+
+    assert.equal(returned.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(state.alerts.length, 2, 'the failed removal row must survive')
+    assert.deepEqual(
+      state.alerts.map((alert) => alert.title).sort(),
+      ['Lesson removed: Nederlands', 'Room changed: Nederlands'],
+    )
+  })
+
+  it('retries a pending removal after a restart', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'zermelo-alert-'))
+    const file = join(directory, 'state.json')
+
+    try {
+      const appointments = [apiAppointment()]
+      const makeWatcher = (store, notifier) =>
+        new Watcher({
+          store,
+          clientFactory: () => ({ getAppointments: async () => appointments }),
+          notifier,
+          pollMs: 60_000,
+          timeZone: 'Europe/Amsterdam',
+          now: () => NOW * 1000,
+          logger: { warn() {} },
+        })
+
+      const store = new Store(file, { logger: { warn() {} } })
+      Object.assign(store.get(), {
+        connection: { accessToken: 'token', userCode: 'u1', portalUrl: 'https://school.zportal.nl' },
+        notifications: { enabled: true, topic: 'test-topic', baseUrl: 'https://ntfy.sh' },
+      })
+      store.save()
+
+      const first = makeWatcher(store, {
+        async sendAlert() {
+          throw new Error('offline')
+        },
+      })
+      await first.check('test')
+      appointments.length = 0
+      await first.check('test')
+      assert.equal(store.get().appointments.a.pending.length, 1)
+
+      const reloaded = new Store(file, { logger: { warn() {} } })
+      assert.equal(reloaded.get().appointments.a.pending.length, 1, 'the removal must survive a restart')
+
+      const sent = []
+      const restarted = makeWatcher(reloaded, {
+        async sendAlert(payload) {
+          sent.push(payload)
+        },
+      })
+      const result = await restarted.check('test')
+
+      assert.equal(result.delivered, 1)
+      assert.equal(sent.length, 1)
+      assert.equal(sent[0].title, 'Lesson removed: Nederlands')
+      assert.equal(reloaded.get().appointments.a.pending.length, 0)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('does not send a change whose warning type is switched off', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, sent } = harness({
+      appointments,
+      notifications: {
+        enabled: true,
+        topic: 'test-topic',
+        baseUrl: 'https://ntfy.sh',
+        events: { ...DEFAULT_EVENTS, room: false },
+      },
+    })
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 2, locations: ['112'], lastModified: 200 })
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 0)
+    assert.equal(sent.length, 0)
+  })
+
+  it('drops a check that became obsolete while it was fetching', async () => {
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const { state, sent, store } = harness({ appointments: [] })
+    state.baselineAt = NOW * 1000 - 60_000
+
+    const slow = new Watcher({
+      store,
+      clientFactory: () => ({
+        async getAppointments() {
+          await gate
+          return [apiAppointment({ cancelled: true })]
+        },
+      }),
+      notifier: {
+        async sendAlert(payload) {
+          sent.push(payload)
+        },
+      },
+      pollMs: 60_000,
+      timeZone: 'Europe/Amsterdam',
+      now: () => NOW * 1000,
+      logger: { warn() {} },
+    })
+
+    const run = slow.check('test')
+    slow.invalidate()
+    release()
+    const result = await run
+
+    assert.equal(result.stale, true)
+    assert.equal(sent.length, 0, 'a stale check must not send anything')
+    assert.deepEqual(state.lessons, [], 'a stale check must not write the old account’s timetable')
+  })
+
+  it('keeps the warning pending and retries when sending fails', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    await watcher.check('test')
+
+    notifier.fail = true
+    appointments[0] = apiAppointment({ id: 2, cancelled: true, lastModified: 200 })
+    const failed = await watcher.check('test')
+
+    assert.equal(failed.ok, true)
+    assert.equal(failed.delivered, 0)
+    assert.equal(sent.length, 0)
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].delivered, false)
+    assert.match(state.alerts[0].error, /ntfy is down/)
+    assert.equal(state.appointments.a.pending.length, 1)
+
+    notifier.fail = false
+    const retried = await watcher.check('test')
+
+    assert.equal(retried.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].delivered, true)
+    assert.equal(state.alerts[0].attempts, 2)
+    assert.equal(state.appointments.a.pending.length, 0)
+  })
+
+  it('keeps one history row when more changes join a failed alert', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    await watcher.check('test')
+
+    notifier.fail = true
+    appointments[0] = apiAppointment({ id: 2, locations: ['112'], lastModified: 200 })
+    await watcher.check('test')
+
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].delivered, false)
+    assert.equal(state.alerts[0].events[0].kind, 'room')
+
+    notifier.fail = false
+    appointments[0] = apiAppointment({ id: 3, locations: ['112'], teachers: ['De Vries'], lastModified: 300 })
+    const retried = await watcher.check('test')
+
+    assert.equal(retried.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(state.alerts.length, 1, 'the retry must update the failed row')
+    assert.equal(state.alerts[0].delivered, true)
+    assert.equal(state.alerts[0].attempts, 2)
+    assert.match(sent[0].message, /Room: 204 → 112/)
+    assert.match(sent[0].message, /Teacher: Jansen → De Vries/)
+  })
+
+  it('re-checks the warning switches before every push in one check', async () => {
+    const appointments = [
+      apiAppointment({ id: 1, appointmentInstance: 'a' }),
+      apiAppointment({
+        id: 2,
+        appointmentInstance: 'b',
+        subjects: ['Wiskunde'],
+        start: NOW + 5400,
+        end: NOW + 7200,
+      }),
+    ]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 3, appointmentInstance: 'a', locations: ['112'], lastModified: 200 })
+    appointments[1] = apiAppointment({
+      id: 4,
+      appointmentInstance: 'b',
+      subjects: ['Wiskunde'],
+      start: NOW + 5400,
+      end: NOW + 7200,
+      locations: ['113'],
+      lastModified: 200,
+    })
+
+    // Turning room warnings off while the first push is on the wire must stop the second one.
+    notifier.onSend = () => {
+      state.notifications.events.room = false
+    }
+
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 2)
+    assert.equal(result.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(state.appointments.b.pending.length, 0)
+    assert.equal(state.appointments.b.batchId, null)
+  })
+
+  it('keeps two history rows for two batches detected in the same second', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 2, locations: ['112'], lastModified: 200 })
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 3, locations: ['113'], lastModified: 300 })
+    await watcher.check('test')
+
+    assert.equal(sent.length, 2)
+    assert.equal(state.alerts.length, 2, 'each delivered batch keeps its own history row')
+    assert.deepEqual(
+      state.alerts.map((alert) => alert.lesson.locations[0]).sort(),
+      ['112', '113'],
+    )
+    assert.equal(state.stats.warningsSent, 2)
+  })
+
+  it('refreshes the lesson time in history when a failed time change moves again', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    await watcher.check('test')
+
+    notifier.fail = true
+    appointments[0] = apiAppointment({ id: 2, start: NOW + 7200, end: NOW + 9000, lastModified: 200 })
+    await watcher.check('test')
+
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].delivered, false)
+    assert.equal(state.alerts[0].lesson.start, NOW + 7200)
+
+    notifier.fail = false
+    appointments[0] = apiAppointment({ id: 3, start: NOW + 10_800, end: NOW + 12_600, lastModified: 300 })
+    const retried = await watcher.check('test')
+
+    assert.equal(retried.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(state.alerts.length, 1, 'the retry must update the same row')
+    assert.equal(state.alerts[0].delivered, true)
+    assert.equal(state.alerts[0].attempts, 2)
+    assert.equal(state.alerts[0].lesson.start, NOW + 10_800, 'the row must show the latest time')
+    assert.match(sent[0].message, /Time: .+ → .+/)
+  })
+
+  it('records the cancellation but does not send when warnings are off', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({
+      appointments,
+      notifications: { enabled: false, topic: '', baseUrl: 'https://ntfy.sh' },
+    })
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 2, cancelled: true, lastModified: 200 })
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 1)
+    assert.equal(result.delivered, 0)
+    assert.equal(sent.length, 0)
+    assert.equal(state.alerts[0].delivered, false)
+    assert.match(state.alerts[0].error, /warnings were off/i)
+    assert.equal(state.appointments.a.pending.length, 0)
+  })
+
+  it('does not send the warning again after a restart', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'zermelo-alert-'))
+    const file = join(directory, 'state.json')
+
+    try {
+      const appointments = [apiAppointment()]
+      const makeWatcher = (store, sink) =>
+        new Watcher({
+          store,
+          clientFactory: () => ({ getAppointments: async () => appointments }),
+          notifier: {
+            async sendAlert(payload) {
+              sink.push(payload)
+            },
+          },
+          pollMs: 60_000,
+          timeZone: 'Europe/Amsterdam',
+          now: () => NOW * 1000,
+          logger: { warn() {} },
+        })
+
+      const firstStore = new Store(file, { logger: { warn() {} } })
+      Object.assign(firstStore.get(), {
+        connection: { accessToken: 'token', userCode: 'u1', portalUrl: 'https://school.zportal.nl' },
+        notifications: { enabled: true, topic: 'test-topic', baseUrl: 'https://ntfy.sh' },
+      })
+      firstStore.save()
+
+      const sent = []
+      const firstWatcher = makeWatcher(firstStore, sent)
+      await firstWatcher.check('test')
+      appointments[0] = apiAppointment({ id: 2, cancelled: true, lastModified: 200 })
+      await firstWatcher.check('test')
+      assert.equal(sent.length, 1)
+
+      const reloaded = new Store(file, { logger: { warn() {} } })
+      assert.equal(reloaded.get().appointments.a.pending.length, 0, 'the delivered warning must be on disk')
+      assert.equal(reloaded.get().alerts.length, 1)
+
+      const resent = []
+      const restarted = makeWatcher(reloaded, resent)
+      const afterRestart = await restarted.check('test')
+
+      assert.equal(afterRestart.ok, true)
+      assert.equal(resent.length, 0, 'a restart must not repeat a warning')
+      assert.equal(reloaded.get().alerts.length, 1)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('retries a pending warning after a restart', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'zermelo-alert-'))
+    const file = join(directory, 'state.json')
+
+    try {
+      const appointments = [apiAppointment()]
+      const makeWatcher = (store, notifier) =>
+        new Watcher({
+          store,
+          clientFactory: () => ({ getAppointments: async () => appointments }),
+          notifier,
+          pollMs: 60_000,
+          timeZone: 'Europe/Amsterdam',
+          now: () => NOW * 1000,
+          logger: { warn() {} },
+        })
+
+      const store = new Store(file, { logger: { warn() {} } })
+      Object.assign(store.get(), {
+        connection: { accessToken: 'token', userCode: 'u1', portalUrl: 'https://school.zportal.nl' },
+        notifications: { enabled: true, topic: 'test-topic', baseUrl: 'https://ntfy.sh' },
+      })
+      store.save()
+
+      const first = makeWatcher(store, {
+        async sendAlert() {
+          throw new Error('offline')
+        },
+      })
+      await first.check('test')
+      appointments[0] = apiAppointment({ id: 2, cancelled: true, lastModified: 200 })
+      await first.check('test')
+      assert.equal(store.get().appointments.a.pending.length, 1)
+
+      const reloaded = new Store(file, { logger: { warn() {} } })
+      assert.equal(
+        reloaded.get().appointments.a.pending.length,
+        1,
+        'the undelivered warning must survive a restart',
+      )
+
+      const sent = []
+      const restarted = makeWatcher(reloaded, {
+        async sendAlert(payload) {
+          sent.push(payload)
+        },
+      })
+      const result = await restarted.check('test')
+
+      assert.equal(result.delivered, 1)
+      assert.equal(sent.length, 1)
+      assert.equal(sent[0].title, 'Lesson cancelled: Nederlands')
+      assert.equal(reloaded.get().appointments.a.pending.length, 0)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps exactly one live interval when the cadence changes', () => {
+    const originalSetInterval = globalThis.setInterval
+    const originalClearInterval = globalThis.clearInterval
+    const timers = new Set()
+
+    globalThis.setInterval = (callback, milliseconds) => {
+      const timer = { callback, milliseconds, unref() {} }
+      timers.add(timer)
+      return timer
+    }
+    globalThis.clearInterval = (timer) => {
+      timers.delete(timer)
+    }
+
+    try {
+      const store = { get: () => ({ connection: null }), save: () => ({}) }
+      const watcher = new Watcher({
+        store,
+        clientFactory: () => ({}),
+        notifier: {},
+        pollMs: 60_000,
+        now: () => NOW * 1000,
+        logger: { warn() {} },
+      })
+
+      watcher.start()
+      assert.equal(timers.size, 1)
+      const first = [...timers][0]
+
+      watcher.setPollSeconds(120)
+      assert.equal(timers.size, 1, 'the old interval must be cleared')
+      assert.equal(timers.has(first), false)
+      assert.equal([...timers][0].milliseconds, 120_000)
+
+      watcher.setPollSeconds(60)
+      assert.equal(timers.size, 1)
+      assert.equal([...timers][0].milliseconds, 60_000)
+
+      watcher.stop()
+      assert.equal(timers.size, 0)
+    } finally {
+      globalThis.setInterval = originalSetInterval
+      globalThis.clearInterval = originalClearInterval
+    }
+  })
+
+  it('changes the check interval at runtime and clamps silly values', () => {
+    const { watcher } = harness({ appointments: [] })
+
+    assert.equal(watcher.pollSeconds, 60)
+    assert.equal(watcher.setPollSeconds(120), 120)
+    assert.equal(watcher.pollSeconds, 120)
+    assert.equal(watcher.setPollSeconds(5), 15)
+    assert.equal(watcher.setPollSeconds(999_999), 3600)
+  })
+
+  it('refuses a timetable that clearly is not one person’s', async () => {
+    const many = Array.from({ length: 401 }, (_, index) =>
+      apiAppointment({ id: index + 1, appointmentInstance: `x${index}` }),
+    )
+    const { watcher, state } = harness({ appointments: many })
+
+    const result = await watcher.check('test')
+
+    assert.equal(result.ok, false)
+    assert.match(result.error, /far more than one person/)
+    assert.deepEqual(state.lessons, [])
+    assert.equal(typeof state.lastError.at, 'number')
+  })
+
+  it('reports API failures without throwing', async () => {
+    const { state, store } = harness({ appointments: [] })
+
+    const failing = new Watcher({
+      store,
+      clientFactory: () => ({
+        async getAppointments() {
+          throw new Error('Zermelo is having a bad day')
+        },
+      }),
+      notifier: { async sendAlert() {} },
+      now: () => NOW * 1000,
+      logger: { warn() {} },
+    })
+
+    const result = await failing.check('test')
+    assert.equal(result.ok, false)
+    assert.match(result.error, /bad day/)
+    assert.match(state.lastError.message, /bad day/)
+  })
+})

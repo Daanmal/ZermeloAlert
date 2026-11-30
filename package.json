@@ -1,0 +1,18 @@
+{
+  "name": "zermelo-alert",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Watches your Zermelo timetable and sends push warnings when lessons are cancelled, change or disappear.",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}
