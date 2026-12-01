@@ -132,10 +132,23 @@ describe('Windows background launcher', () => {
     assert.match(bat, /if not defined HIDDEN pause/)
   })
 
-  it('only calls Node.js too old for a confirmed old version', () => {
+  it('finds Node.js in its install folder when the window PATH is stale', () => {
     const bat = read('Install Zermelo Alert.bat')
-    assert.match(bat, /if errorlevel 2 if not errorlevel 3 goto need_node/)
-    assert.match(bat, /for \/f "delims=" %%v in \('node --version 2\^>nul'\) do echo Detected: Node\.js %%v/)
+    assert.match(bat, /for \/f "delims=" %%n in \('where node 2\^>nul'\) do if not defined NODE_EXE set "NODE_EXE=%%n"/)
+    assert.match(
+      bat,
+      /if exist "%ProgramFiles%\\nodejs\\node\.exe" set "STD_NODE=%ProgramFiles%\\nodejs\\node\.exe"/,
+    )
+    assert.match(bat, /if defined STD_NODE set "NODE_EXE=%STD_NODE%"/)
+    assert.match(bat, /"%NODE_EXE%" "installer\\install\.mjs" %\*/)
+    assert.match(bat, /Detected: Node\.js %NODE_VERSION% from "%NODE_EXE%"/)
+  })
+
+  it('checks the Node.js it found instead of trusting where alone', () => {
+    const bat = read('Install Zermelo Alert.bat')
+    assert.match(bat, /call :node_works/)
+    assert.match(bat, /"%NODE_EXE%" -e "var v=process\.versions\.node/)
+    assert.doesNotMatch(bat, /where node >nul 2>nul\r?\nif errorlevel 1 goto need_node/)
   })
 
   it('opens the log when a background start fails', () => {
