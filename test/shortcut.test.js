@@ -134,7 +134,11 @@ describe('Windows background launcher', () => {
 
   it('finds Node.js in its install folder when the window PATH is stale', () => {
     const bat = read('Install Zermelo Alert.bat')
-    assert.match(bat, /for \/f "delims=" %%n in \('where node 2\^>nul'\) do if not defined NODE_EXE set "NODE_EXE=%%n"/)
+    assert.match(bat, /if exist "%~dp0node\\node\.exe" set "NODE_EXE=%~dp0node\\node\.exe"/)
+    assert.match(
+      bat,
+      /if not defined NODE_EXE for \/f "delims=" %%n in \('where node 2\^>nul'\) do if not defined NODE_EXE set "NODE_EXE=%%n"/,
+    )
     assert.match(
       bat,
       /if exist "%ProgramFiles%\\nodejs\\node\.exe" set "STD_NODE=%ProgramFiles%\\nodejs\\node\.exe"/,

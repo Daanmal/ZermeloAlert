@@ -1,6 +1,8 @@
 node_modules/
 data/
 .tmp/
+dist/
+installer/windows/node/
 *.log
 .env
 .DS_Store

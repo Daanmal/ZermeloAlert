@@ -1,0 +1,73 @@
+name: Windows installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  installer:
+    name: Build Windows installer
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bundle the Node.js LTS runtime
+        shell: pwsh
+        run: |
+          $releases = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json'
+          $lts = $releases | Where-Object { $_.lts } | Select-Object -First 1
+          if (-not $lts) { throw 'No Node.js LTS release found.' }
+          $version = $lts.version
+          $zip = "node-$version-win-x64.zip"
+          $url = "https://nodejs.org/dist/$version/$zip"
+          Write-Host "Bundling Node.js $version from $url"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\$zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\$zip" -DestinationPath "$env:RUNNER_TEMP\node" -Force
+          $inner = Get-ChildItem "$env:RUNNER_TEMP\node" -Directory | Select-Object -First 1
+          if (-not $inner) { throw 'The Node.js ZIP did not contain a folder.' }
+          New-Item -ItemType Directory -Path 'installer\windows\node' -Force | Out-Null
+          Copy-Item -Path (Join-Path $inner.FullName '*') -Destination 'installer\windows\node' -Recurse -Force
+          & 'installer\windows\node\node.exe' --version
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build ZermeloAlert-Setup.exe
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}' -replace '^v', ''
+          if (-not $version) { $version = '1.0.0' }
+          New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            $found = Get-ChildItem 'C:\Program Files*\Inno Setup*\ISCC.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $iscc = $found.FullName } else { throw 'Inno Setup compiler was not found.' }
+          }
+          & $iscc "/DMyAppVersion=$version" 'installer\windows\ZermeloAlert.iss'
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path -LiteralPath 'dist\ZermeloAlert-Setup.exe')) { throw 'The installer was not created.' }
+
+      - name: Attach the installer to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ZermeloAlert-Setup.exe
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -29,7 +29,8 @@ if not exist "installer\install.mjs" goto missing_app
 rem Find Node.js. Explorer can keep an old PATH after Node.js is installed
 rem or updated, so fall back to the folders the installers use.
 set "NODE_EXE="
-for /f "delims=" %%n in ('where node 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%n"
+if exist "%~dp0node\node.exe" set "NODE_EXE=%~dp0node\node.exe"
+if not defined NODE_EXE for /f "delims=" %%n in ('where node 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%n"
 call :node_works
 if not errorlevel 1 goto start_installer
 
