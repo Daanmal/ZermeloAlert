@@ -2,9 +2,9 @@
 
 Zermelo Alert watches your Zermelo timetable and sends a notification to your phone when a lesson is cancelled, disappears, or changes its time, room, teacher or group. The notification includes the details, for example `Room: 204 → 112`.
 
-It is a small program that runs on your own computer. You do not need to know how to program: you install one free program on your computer, download this app, and type two commands. Then you open the dashboard in your browser.
+It is a small program that runs on your own computer. You do not need to know how to program: you install one free program on your computer, download this app, and run the installer. The installer sets everything up and opens the dashboard in your browser.
 
-> **Important:** in this setup, the app only checks your timetable while it is running. Your computer must be on, awake and online, and the terminal window must stay open. While the app is off or the computer is asleep, checks pause. When it runs again, it compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced. For all-day warnings, run it on a device that stays on — see [Keeping it running](#keeping-it-running).
+> **Important:** in this setup, the app only checks your timetable while it is running. Your computer must be on, awake and online, and the installer window must stay open. While the app is off or the computer is asleep, checks pause. When it runs again, it compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced. For all-day warnings, run it on a device that stays on — see [Keeping it running](#keeping-it-running).
 
 ## What it warns you about
 
@@ -23,7 +23,7 @@ All of this is free. You do not need an account for Node.js or ntfy, and you do 
 
 | What | Where to get it | What it is for |
 | --- | --- | --- |
-| **Node.js** | [nodejs.org → LTS](https://nodejs.org/en/download) | The engine that runs Zermelo Alert |
+| **Node.js** | [nodejs.org → LTS](https://nodejs.org/en/download) | The engine that runs Zermelo Alert; the installer checks it for you |
 | **Zermelo Alert** | [Download the ZIP](https://github.com/Daanmal/ZermeloAlert/archive/refs/heads/main.zip) | The app itself |
 | **ntfy** | [ntfy.sh/app](https://ntfy.sh/app) | Sends the notifications to your phone |
 | **A Zermelo link code** | Your school's Zermelo portal (Step 6) | Lets the app read your timetable |
@@ -51,7 +51,7 @@ If the GitHub download link asks you to sign in, use the GitHub account that was
    - On a Mac you may need to enter your Mac password.
 4. You do not need to open Node.js after installing it. It will be used when you start the app.
 
-The app needs Node.js 20.11 or newer. The current LTS version is newer than that, so the LTS download is always fine. If Node.js 20.11 or newer is already installed, you can skip this step; you can check later with `node --version`.
+The app needs Node.js 20.11 or newer. The current LTS version is newer than that, so the LTS download is always fine. If Node.js 20.11 or newer is already installed, you can skip this step; the installer in Step 4 checks the version for you. If Node.js is missing or too old, it says what to do; on Windows and Mac it opens the download page for you.
 
 ## Step 2 — Download Zermelo Alert
 
@@ -60,40 +60,24 @@ The app needs Node.js 20.11 or newer. The current LTS version is newer than that
 3. Open your Downloads folder and unzip the file:
    - **Windows:** right-click the ZIP → **Extract All…** → **Extract**.
    - **Mac:** double-click the ZIP.
-4. Move the extracted folder somewhere you will remember, such as **Documents**. The folder should contain `package.json`, `server`, `public` and this `README.md`. If you see only a folder inside a folder, open it until you find those files.
+4. Move the extracted folder somewhere you will remember, such as **Documents**. The folder should contain `package.json`, `server`, `public`, `install.sh`, `Install Zermelo Alert.bat`, `Install Zermelo Alert.command` and this `README.md`. If you see only a folder inside a folder, open it until you find those files.
 5. Do not try to run the app from inside the ZIP preview. Extract it first.
 
 If you already received the app folder from someone else, you can skip this step.
 
-## Step 3 — Open a terminal in the app folder
+## Step 3 — Open the app folder
 
-A **terminal** is a text window where you type commands. Every computer has one. You will use it to install and start the app.
+You do not need a terminal to install the app on Windows or Mac: you start the installer from File Explorer or Finder. On Linux you run it in a terminal.
 
-### Windows
+- **Windows:** open the extracted folder in File Explorer.
+- **Mac:** open the extracted folder in Finder.
+- **Linux:** open a terminal, type `cd ` (with a space), drag the folder into the window and press **Enter**. You can also type `cd ~/Downloads/ZermeloAlert-main` and press **Enter**.
 
-1. Open the extracted app folder in File Explorer.
-2. Click the address bar at the top (the bar that shows the folder path), type `cmd`, and press **Enter**.
-3. A black **Command Prompt** window opens, already in the app folder.
+The folder should contain `package.json`, `server`, `public`, the installer files and this `README.md`. If you see only a folder inside a folder, open it until you find those files.
 
-If that does not work, open **Command Prompt** from the Start menu, type `cd ` (with a space), drag the app folder from File Explorer into the window, and press **Enter**.
+### Check that you are in the right folder (optional)
 
-### Mac
-
-1. Open **Terminal**: press **Command (⌘) + Space**, type `Terminal`, and press **Enter**.
-2. Type `cd ` (the letters c and d followed by a space), then drag the app folder from Finder into the Terminal window. Press **Enter**.
-3. The Terminal should now be in the app folder.
-
-You can also right-click the folder in Finder → **Services** → **New Terminal at Folder**, if that option is enabled.
-
-### Linux
-
-Open a terminal, type `cd ` and drag the folder in, or type `cd ~/Downloads/ZermeloAlert-main`, then press **Enter**.
-
-### Check that you are in the right folder
-
-Type `dir` on Windows or `ls` on Mac/Linux and press **Enter**. You should see `package.json` in the list. If you do not, you are in the wrong folder: use `cd` to go to the folder that contains `package.json`.
-
-Then check that Node.js is ready:
+The installer checks Node.js for you. If you want to check yourself, open a terminal in the app folder, type `dir` on Windows or `ls` on Mac/Linux and press **Enter**: you should see `package.json`. Then run:
 
 ```text
 node --version
@@ -102,21 +86,65 @@ npm --version
 
 The first command should print `v20.11.0` or a newer version, and the second a version number. If you see “not recognized” or “command not found”, see [Troubleshooting](#troubleshooting).
 
-## Step 4 — Install and start the app
+## Step 4 — Run the installer
 
-In the same terminal window, type this and press **Enter**:
+The installer does the work: it checks Node.js, downloads the libraries the app needs (once), starts Zermelo Alert and opens the dashboard in your browser.
+
+### Windows
+
+1. In the app folder, double-click **Install Zermelo Alert.bat**.
+2. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**. Windows asks because the file came from the internet.
+3. A black window opens and shows what it is doing. The first time it downloads the libraries; this can take a minute. Wait until it says the app is ready.
+4. The installer asks **Create the shortcut? [Y/n]**. Press **Enter** to put **Zermelo Alert** on your Desktop, so you can start the app later without opening this folder. Type `n` and press **Enter** to skip it. If the shortcut on your Desktop already starts this copy of the app, the installer does not ask again.
+5. Your browser opens on the dashboard by itself. If it does not, open <http://127.0.0.1:3000>.
+6. **Leave the black window open while you want warnings.** You can minimize it. Closing it stops the app.
+
+### Mac
+
+1. In the app folder, Control-click (or right-click) **Install Zermelo Alert.command** and choose **Open**.
+2. If macOS asks whether to open it, choose **Open** again. It asks because the file came from the internet.
+3. A Terminal window opens and shows what the installer is doing. Wait until it says the app is ready; the browser opens by itself.
+4. **Leave the Terminal window open while you want warnings.**
+
+If macOS opens the file in a text editor instead, or will not open it: open **Terminal**, type `bash ` (with a space), drag **Install Zermelo Alert.command** into the window and press **Enter**.
+
+### Linux
+
+1. In a terminal in the app folder, run:
+
+   ```bash
+   bash install.sh
+   ```
+
+2. Wait until it says the app is ready; the browser opens by itself. If no browser opens, open the address it prints.
+3. **Keep the terminal window open while you want warnings.**
+
+### What the installer does
+
+- It checks that Node.js 20.11 or newer is installed. If it is missing or too old, it says what to do (and on Windows and Mac it opens the Node.js download page); install the **LTS** version and run the installer again.
+- It downloads the libraries the app needs, once. Later runs see they are already there and skip this step.
+- It starts the app, waits until the dashboard answers, and opens it in your browser.
+- On Windows, it offers a shortcut on your Desktop before opening the browser. The shortcut starts the same installer, so it checks the libraries, starts the app and opens the dashboard.
+- If Zermelo Alert is already running in another window, it opens the dashboard of that copy instead of starting a second one.
+
+The dashboard address is <http://127.0.0.1:3000> unless you changed `PORT` or `HOST`. `localhost` and `127.0.0.1` both mean “this computer”: the address only works on the computer that is running the app.
+
+To stop the app later, click the installer or terminal window and press **Ctrl + C**.
+
+Do not double-click `public/index.html`; the dashboard only works through the running app.
+
+If something goes wrong, the window stays open and tells you what to do. See [Troubleshooting](#troubleshooting).
+
+### If you prefer to type the commands yourself
+
+The installer does the same as these two commands, run in a terminal in the app folder:
 
 ```text
 npm install
-```
-
-Wait while it downloads the libraries the app needs. This can take a minute. Warnings during the install are normal; an error is not (see [Troubleshooting](#troubleshooting)). **You only need to do this once.**
-
-Then start the app:
-
-```text
 npm start
 ```
+
+`npm install` is only needed the first time and after an update. Warnings during `npm install` are normal; an error is not. To open a terminal in the app folder: on Windows, click the address bar in File Explorer, type `cmd` and press **Enter**; on Mac, open **Terminal**, type `cd `, drag the folder into the window and press **Enter**.
 
 You should see something like:
 
@@ -124,15 +152,7 @@ You should see something like:
 Zermelo Alert is running on http://127.0.0.1:3000 (listening on 127.0.0.1)
 ```
 
-Open your browser and go to <http://localhost:3000> (or the address printed in the terminal). `localhost` and `127.0.0.1` both mean “this computer”: the address only works on the computer that is running the app.
-
-> **Keep this terminal window open.** The app is running inside it. You can minimize the window, but if you close it — or shut down the computer — the app stops and no warnings are sent until you start it again.
-
-To stop the app later, click the terminal window and press **Ctrl + C**.
-
-Do not double-click `public/index.html`; the dashboard only works through the running app.
-
-If you see an error instead of the “running” message, jump to [Troubleshooting](#troubleshooting).
+Then open <http://localhost:3000> yourself.
 
 ## Step 5 — Set up notifications on your phone
 
@@ -181,9 +201,9 @@ The app ignores breaks, activities and meetings, and it does not warn about less
 
 The app only checks the timetable while it is running, so:
 
-- Keep the terminal window open. Minimize it instead of closing it. You can close the browser tab; the app keeps running in the terminal.
+- Keep the installer (or terminal) window open. Minimize it instead of closing it. You can close the browser tab; the app keeps running in that window.
 - Keep the computer awake and connected to the internet. A laptop with the lid closed usually goes to sleep, which pauses the checks; when it wakes, the app resumes by itself.
-- After a shutdown, or if you closed the terminal, open a terminal in the app folder and run `npm start` again. You do **not** need to run `npm install` again.
+- After a shutdown, or if you closed the window, start it again. On Windows, double-click **Zermelo Alert** on your Desktop; if you skipped the shortcut, run the installer again as in Step 4. On Mac and Linux, run the installer again as in Step 4 (on Linux that is `bash install.sh`). You do **not** need to install anything again; it starts the app and opens the dashboard. If you started the app with `npm start`, open a terminal in the app folder and run `npm start` again.
 - While the app is off, warnings are delayed rather than lost: the first check compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced.
 
 For warnings throughout the day, run the app on something that stays on: an old laptop, a Raspberry Pi, a home server, or a small VPS. The [Linux service example](#run-it-permanently-on-linux-systemd) shows how to start it automatically on Linux.
@@ -195,17 +215,25 @@ For warnings throughout the day, run the app on something that stays on: an old 
 | Problem | What to try |
 | --- | --- |
 | `node` or `npm` is not recognized / command not found | Node.js is not installed, or the terminal was opened before the installation finished. Close the terminal, open a new one in the app folder, and try `node --version` again. If it still fails, reinstall the **LTS** version; on Windows make sure **Add to PATH** is selected. |
-| PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled` | Use **Command Prompt** instead: click the folder's address bar, type `cmd`, and press Enter. The steps above use Command Prompt for this reason. |
-| `npm install` stops with `EACCES` or “permission denied” | The app folder is read-only or in a protected place. Move it to **Documents** or the **Desktop** and try again. Do not use `sudo`. |
-| `npm install` cannot reach the network | Check your internet connection and try again. School or company Wi-Fi may block npm; try another network. |
-| `npm start` says the port is already in use | Another copy of the app is already running. Close that terminal, or use another port. **Windows Command Prompt:** `set "PORT=3001" && npm start`. **Mac/Linux:** `PORT=3001 npm start`. Then open <http://localhost:3001>. |
-| The dashboard does not open | Is the terminal still running `npm start`? Try <http://127.0.0.1:3000>. Look for red error text in the terminal. |
-| The test notification does not arrive | Press **Save** before **Send test**. Check that the topic in ntfy is exactly the same as the dashboard (including dashes). Make sure notifications are allowed for ntfy and battery saver is not blocking it. Try the ntfy web app. Check the terminal for errors. |
+| Windows shows “Windows protected your PC” when I start the installer | Click **More info**, then **Run anyway**. If there is no **More info**, right-click the file → **Properties** → tick **Unblock** → **OK**, then double-click it again. |
+| There is no **Zermelo Alert** shortcut on my Desktop, or it says the item is missing | The installer offers the shortcut on Windows only. Run the installer again and press **Enter** at the shortcut question, or make one yourself: right-click **Install Zermelo Alert.bat** → **Send to** → **Desktop (create shortcut)**. If it says the item is missing, the app folder was moved or deleted: delete the old shortcut and make a new one. |
+| The installer says it could not create the shortcut | Windows blocked the automated step, for example because of a company policy. The app itself still works; make the shortcut yourself: right-click **Install Zermelo Alert.bat** → **Send to** → **Desktop (create shortcut)**. |
+| Mac will not open the installer, or opens it in a text editor | Control-click the file → **Open** → **Open**. If that does not work, open **Terminal** in the app folder and run `bash "Install Zermelo Alert.command"`. |
+| The installer says Node.js is missing or too old | Install the **LTS** version from <https://nodejs.org/en/download>, then run the installer again. On Windows and Mac the installer opens that page for you; on Linux it prints the address. |
+| PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled` | Only the manual commands are affected. Use **Command Prompt** instead: click the folder's address bar, type `cmd`, and press Enter. The installer is a `.bat` file, so it does not have this problem. |
+| `npm install` stops with `EACCES` or “permission denied”, or the installer says it cannot save files | The app folder is read-only or in a protected place. Move it to **Documents** or the **Desktop** and try again. Do not use `sudo`. |
+| `npm install` or the installer cannot reach the network | Check your internet connection and try again. School or company Wi-Fi may block npm; try another network. |
+| The installer cannot download the libraries | Check the internet connection and run the installer again; running it again is safe. School or company Wi-Fi can block downloads from npm, so try another network. |
+| The installer says Zermelo Alert is already running | Zermelo Alert is open in another window, and the installer opened its dashboard. Use that window; you do not need a second copy. |
+| The installer or app says the port is already in use | Another program, or another copy of Zermelo Alert, is using port 3000. Close it, or use another port. **Windows Command Prompt:** `set "PORT=3001" && npm start`. **Mac/Linux:** `PORT=3001 npm start`. Then open <http://localhost:3001>. |
+| The dashboard does not open | Is the installer or terminal window still running, and does it say the app is ready? Try <http://127.0.0.1:3000>. Look for red error text in the window. |
+| The test notification does not arrive | Press **Save** before **Send test**. Check that the topic in ntfy is exactly the same as the dashboard (including dashes). Make sure notifications are allowed for ntfy and battery saver is not blocking it. Try the ntfy web app. Check the installer or terminal window for errors. |
 | Zermelo says the link code is invalid or expired | Get a fresh code from **Koppelingen → Koppel App**. If you are already connected, press **Use a new link code**; otherwise paste the new code into the form and press **Connect Zermelo**. Codes are single-use and short-lived. Check that the school name is the part before `.zportal.nl`. |
 | Zermelo says the token was rejected | The link expired or was revoked. Reconnect with a new link code; your warning settings stay. |
 | No warning when a lesson changes | Check that the warning type is ticked and saved. The lesson must not have started more than 15 minutes ago. The app must be running. Wait up to one check interval (60 seconds by default). |
 | The app pauses when the computer sleeps | That is expected: the process is suspended. When the computer wakes, the next check catches up on lessons that are upcoming or started less than 15 minutes ago. Keep the computer awake or use an always-on device for checks while you are away. |
-| I closed the terminal by accident | Open a terminal in the app folder and run `npm start` again. The app reloads its saved timetable and can still warn about changes to lessons that are upcoming or started less than 15 minutes ago; lessons that started more than 15 minutes ago are not announced. |
+| Windows asks “Terminate batch job (Y/N)?” after Ctrl + C | Press **Y**, or close the window. Zermelo Alert stops, and you can start it again with the installer. |
+| I closed the installer or terminal window by accident | Run the installer again the same way as in Step 4 (on Linux, `bash install.sh`), or open a terminal in the app folder and run `npm start`. The app reloads its saved timetable and can still warn about changes to lessons that are upcoming or started less than 15 minutes ago; lessons that started more than 15 minutes ago are not announced. |
 
 ## Privacy and safety
 
@@ -222,7 +250,8 @@ For warnings throughout the day, run the app on something that stays on: an old 
 2. Copy the `data` folder somewhere safe. It contains your Zermelo link and settings.
 3. Download the new ZIP and extract it into a new folder.
 4. Copy your `data` folder into the new folder.
-5. Open a terminal in the new folder, run `npm install` once (this is harmless even if nothing changed), then `npm start`.
+5. Run the installer in the new folder the same way as in Step 4. If you use the terminal commands instead, run `npm install` once (this is harmless even if nothing changed), then `npm start`.
+6. If you have a **Zermelo Alert** shortcut on your Desktop, the installer sees that it starts the app from the old folder and asks **Replace the shortcut?**. Press **Enter** to point it at the new folder. You can keep the old folder as a backup.
 
 If you use git instead of the ZIP, run `git pull`, then `npm install` if `package.json` changed, then `npm start`.
 
@@ -290,8 +319,17 @@ If five or more lessons vanish in one check, the removals are held for one confi
 | `server/watcher.js` | Polling, cancellation/change/removal detection, alert history |
 | `server/notifier.js`| ntfy delivery and warning text                           |
 | `server/app.js`     | HTTP API and static dashboard                            |
+| `installer/install.mjs` | Installer and launcher used by the three launcher files |
+| `installer/desktop-shortcut.mjs` | Optional Desktop shortcut, created through Windows PowerShell |
+| `installer/prompt.mjs` | Yes/no question in the installer window |
 | `server/store.js`   | Small JSON store on disk                                 |
 | `public/`           | Dashboard (plain HTML, CSS and JS, no build step)        |
+
+### Installer
+
+`Install Zermelo Alert.bat` (Windows), `Install Zermelo Alert.command` (macOS) and `install.sh` (Linux) all start `installer/install.mjs`. It checks Node.js, checks npm when it needs to install the libraries, runs `npm install` when the libraries are missing or were installed from an older lockfile, starts `server/index.js`, waits for `/api/health` to answer, and opens the dashboard in the default browser. Running it again detects the running instance and only opens the browser. `PORT` and `HOST` work as they do with `npm start`.
+
+On Windows it also offers a shortcut on the Desktop. The shortcut points at `Install Zermelo Alert.bat`, so starting it checks the libraries again, starts the app and opens the dashboard. The link is created through Windows PowerShell and the Windows scripting host; `public/icon.ico` is its icon, rendered from `public/favicon.svg`. A shortcut that starts another folder, for example an older download, is offered for replacement. When the automated step fails, or the user says no, the installer continues without a shortcut.
 
 ### API
 
@@ -311,7 +349,7 @@ If five or more lessons vanish in one check, the removals are held for one confi
 npm test
 ```
 
-The suite covers cancellation, change and removal detection, the per-type switches, merged changes, pending retries, the mass-removal confirmation and the check interval, plus an end-to-end run of the HTTP API against a mock Zermelo portal and a local ntfy sink. No Zermelo account or internet access is needed.
+The suite covers cancellation, change and removal detection, the per-type switches, merged changes, pending retries, the mass-removal confirmation and the check interval, plus an end-to-end run of the HTTP API against a mock Zermelo portal and a local ntfy sink. The installer's Windows shortcut code is covered as far as possible without Windows: the generated PowerShell commands, the shortcut status and the yes/no question. No Zermelo account or internet access is needed.
 
 ### Run it permanently on Linux (systemd)
 
