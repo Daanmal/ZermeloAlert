@@ -144,6 +144,14 @@ describe('Windows background launcher', () => {
     assert.match(bat, /Detected: Node\.js %NODE_VERSION% from "%NODE_EXE%"/)
   })
 
+  it('explains when only the installer was downloaded', () => {
+    const bat = read('Install Zermelo Alert.bat')
+    assert.match(bat, /if not exist "package\.json" goto missing_app/)
+    assert.match(bat, /if not exist "installer\\install\.mjs" goto missing_app/)
+    assert.match(bat, /:missing_app/)
+    assert.match(bat, /Download the whole app, extract the ZIP/)
+  })
+
   it('checks the Node.js it found instead of trusting where alone', () => {
     const bat = read('Install Zermelo Alert.bat')
     assert.match(bat, /call :node_works/)
@@ -157,8 +165,8 @@ describe('Windows background launcher', () => {
     assert.match(bat, /start "" notepad\.exe "%~dp0data\\launcher\.log"/)
     assert.equal(
       (bat.match(/if defined HIDDEN call :show_log/g) ?? []).length,
-      2,
-      'both a missing Node.js and a failed install should open the log',
+      3,
+      'a missing app, a missing Node.js and a failed install should open the log',
     )
 
     const stopped = bat.slice(bat.indexOf(':app_stopped'), bat.indexOf(':install_failed'))

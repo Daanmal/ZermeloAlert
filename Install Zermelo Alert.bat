@@ -24,6 +24,8 @@ call "%~f0" --hidden >>"data\launcher.log" 2>&1
 exit /b
 
 :run
+if not exist "package.json" goto missing_app
+if not exist "installer\install.mjs" goto missing_app
 rem Find Node.js. Explorer can keep an old PATH after Node.js is installed
 rem or updated, so fall back to the folders the installers use.
 set "NODE_EXE="
@@ -80,6 +82,18 @@ echo   3. Click Next through the installer, then double-click this file again.
 echo.
 if not defined HIDDEN start "" "https://nodejs.org/en/download"
 echo If the download page did not open, go to https://nodejs.org/en/download
+echo.
+if defined HIDDEN call :show_log
+if not defined HIDDEN pause
+exit /b 1
+
+:missing_app
+echo.
+echo The Zermelo Alert app files are missing from this folder.
+echo This usually means the ZIP was not extracted, or only this installer was downloaded.
+echo.
+echo Download the whole app, extract the ZIP, and run this installer from the extracted folder:
+echo https://github.com/Daanmal/ZermeloAlert/archive/refs/heads/main.zip
 echo.
 if defined HIDDEN call :show_log
 if not defined HIDDEN pause
