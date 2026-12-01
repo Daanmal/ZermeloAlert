@@ -39,6 +39,8 @@ const HOST = process.env.HOST || '127.0.0.1'
 const CONNECT_HOST = reachableHost(HOST)
 const DASHBOARD_URL = dashboardUrl(HOST, PORT)
 const DIVIDER = '='.repeat(64)
+/** Set by Start Zermelo Alert.vbs: there is no console window to talk to. */
+const HIDDEN = process.argv.includes('--hidden')
 
 class FriendlyError extends Error {}
 class CancelledError extends Error {}
@@ -282,7 +284,15 @@ function printReady() {
   console.log(`  Dashboard: ${DASHBOARD_URL}`)
   console.log('')
   console.log('  Next: set up phone notifications and link Zermelo in the dashboard.')
-  console.log('  Keep this window open while you want warnings. Press Ctrl+C to stop.')
+  if (HIDDEN) {
+    console.log('  Zermelo Alert runs in the background, without a command window.')
+    console.log('  Stop it with Stop app in the dashboard. Details: data\\launcher.log.')
+  } else {
+    console.log('  Keep this window open while you want warnings. Press Ctrl+C to stop.')
+    if (process.platform === 'win32') {
+      console.log('  Use the Zermelo Alert shortcut next time to run without a window.')
+    }
+  }
   console.log(DIVIDER)
   console.log('')
 }
@@ -325,17 +335,23 @@ function openBrowser(url) {
 }
 
 function shortcutTarget() {
+  // The shortcut starts the hidden launcher, not the batch file. Fall back to
+  // the batch file if an older copy of the folder has no VBS launcher.
+  const hidden = path.join(ROOT, 'Start Zermelo Alert.vbs')
+  if (existsSync(hidden)) return hidden
   const target = path.join(ROOT, 'Install Zermelo Alert.bat')
   return existsSync(target) ? target : null
 }
 
 /**
  * Optional and Windows only, offered once the app is running. The shortcut
- * points at the Windows launcher, so it does exactly what double-clicking that
- * file does: check the libraries, start the app and open the dashboard.
+ * points at the hidden Windows launcher: it checks the libraries, starts the
+ * app and opens the dashboard without a console window.
  */
 async function offerDesktopShortcut(isStopping) {
-  if (process.platform !== 'win32' || !process.stdin.isTTY) return
+  // A background start has no visible window to ask in; the shortcut it was
+  // started from already exists.
+  if (HIDDEN || process.platform !== 'win32' || !process.stdin.isTTY) return
 
   const target = shortcutTarget()
   if (!target) return

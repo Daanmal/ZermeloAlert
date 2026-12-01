@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_EVENTS, MAX_ALERTS, clampPollSeconds, normalizeEvents } from './store.js'
-import { ALERTABLE_TYPES, normalizeAppointments } from './lessons.js'
+import { ALERTABLE_TYPES, isStudyOrChoice, normalizeAppointments } from './lessons.js'
 import { buildLessonAlert } from './notifier.js'
 import { ZermeloError } from './zermelo.js'
 
@@ -17,15 +17,18 @@ const MASS_REMOVAL_THRESHOLD = 5
 const EVENT_ORDER = ['cancelled', 'removed', 'time', 'room', 'teacher', 'group']
 const EVENT_RANK = new Map(EVENT_ORDER.map((kind, index) => [kind, index]))
 
-export function isAlertableLesson(lesson, nowSeconds) {
+export function isAlertableLesson(lesson, nowSeconds, includeStudyHours = true) {
   if (!lesson || !Number.isFinite(lesson.start)) return false
   if (lesson.start < nowSeconds - ALERT_GRACE_SECONDS) return false
-  if (lesson.type && !ALERTABLE_TYPES.has(lesson.type)) return false
-  return true
+  const type = typeof lesson.type === 'string' ? lesson.type.toLowerCase() : ''
+  // An appointment without a type is treated as a lesson, as it was before.
+  const lessonLike = !type || ALERTABLE_TYPES.has(type)
+  if (includeStudyHours) return lessonLike || isStudyOrChoice(lesson)
+  return lessonLike && !isStudyOrChoice(lesson)
 }
 
-export function isAlertable(lesson, nowSeconds) {
-  return lesson?.cancelled === true && isAlertableLesson(lesson, nowSeconds)
+export function isAlertable(lesson, nowSeconds, includeStudyHours = true) {
+  return lesson?.cancelled === true && isAlertableLesson(lesson, nowSeconds, includeStudyHours)
 }
 
 function listEquals(left, right) {
@@ -111,6 +114,7 @@ function lessonSnapshot(lesson) {
     locations: lesson.locations ?? [],
     groups: lesson.groups ?? [],
     type: lesson.type,
+    optional: lesson.optional === true,
     cancelled: lesson.cancelled === true,
     changeDescription: lesson.changeDescription ?? null,
     schedulerRemark: lesson.schedulerRemark ?? null,
@@ -127,7 +131,14 @@ function lessonSnapshot(lesson) {
  * sent stays in `pending`, so a failed push is retried and a restart does not
  * forget it.
  */
-export function planAlerts({ lessons, previous = {}, baseline = false, nowSeconds, enabled = DEFAULT_EVENTS }) {
+export function planAlerts({
+  lessons,
+  previous = {},
+  baseline = false,
+  nowSeconds,
+  enabled = DEFAULT_EVENTS,
+  includeStudyHours = true,
+}) {
   const alerts = []
   const next = {}
 
@@ -182,10 +193,10 @@ export function planAlerts({ lessons, previous = {}, baseline = false, nowSecond
       record.batchId = null
     }
 
-    if (baseline && record.pending.length > 0 && isAlertableLesson(lesson, nowSeconds)) {
+    if (baseline && record.pending.length > 0 && isAlertableLesson(lesson, nowSeconds, includeStudyHours)) {
       const events = sortEvents(record.pending)
       alerts.push({ lesson, events, id: `${lesson.key}@${record.batchId}` })
-    } else if (!baseline || !isAlertableLesson(lesson, nowSeconds)) {
+    } else if (!baseline || !isAlertableLesson(lesson, nowSeconds, includeStudyHours)) {
       record.pending = []
       record.batchId = null
     }
@@ -207,7 +218,9 @@ export function planAlerts({ lessons, previous = {}, baseline = false, nowSecond
 
     if (!record.removed) {
       const worthWarning = Boolean(
-        record.snapshot && record.cancelled !== true && isAlertableLesson(record.snapshot, nowSeconds),
+        record.snapshot &&
+          record.cancelled !== true &&
+          isAlertableLesson(record.snapshot, nowSeconds, includeStudyHours),
       )
 
       if (!worthWarning) {
@@ -253,7 +266,9 @@ export function planAlerts({ lessons, previous = {}, baseline = false, nowSecond
 
     // A warning type that is switched off is forgotten, not replayed when it is switched back on.
     record.pending = record.pending.filter((event) => enabled[event.kind] === true)
-    const alertable = Boolean(record.snapshot && isAlertableLesson(record.snapshot, nowSeconds))
+    const alertable = Boolean(
+      record.snapshot && isAlertableLesson(record.snapshot, nowSeconds, includeStudyHours),
+    )
 
     if (record.pending.length > 0) {
       if (!record.batchId) record.batchId = randomUUID()
@@ -427,6 +442,7 @@ export class Watcher {
         baseline,
         nowSeconds,
         enabled: normalizeEvents(state.notifications.events, DEFAULT_EVENTS),
+        includeStudyHours: state.watcher?.includeStudyHours !== false,
       })
 
       state.appointments = next
@@ -462,7 +478,9 @@ export class Watcher {
     // an earlier alert was being sent: never push a kind that is now off.
     const enabled = normalizeEvents(notifications.events, DEFAULT_EVENTS)
     const deliverable = events.filter((event) => enabled[event.kind] === true)
-    if (deliverable.length === 0) {
+
+    // The study-hours switch may have been turned off while this check ran.
+    if (deliverable.length === 0 || (state.watcher?.includeStudyHours === false && isStudyOrChoice(lesson))) {
       if (record) {
         record.pending = []
         record.batchId = null

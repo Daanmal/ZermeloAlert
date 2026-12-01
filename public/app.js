@@ -3,7 +3,7 @@ const FALLBACK_TIME_ZONE = 'Europe/Amsterdam'
 const EVENT_KINDS = ['cancelled', 'removed', 'time', 'room', 'teacher', 'group']
 const POLL_OPTIONS = [30, 60, 120, 300, 600]
 
-const ui = { data: null, toastTimer: null, showConnectForm: false, notifyDirty: false }
+const ui = { data: null, toastTimer: null, showConnectForm: false, notifyDirty: false, stopped: false }
 const formatters = new Map()
 
 const byId = (id) => document.getElementById(id)
@@ -261,6 +261,7 @@ function renderNotifications(data) {
     for (const kind of EVENT_KINDS) {
       byId(`event-${kind}`).checked = events[kind] !== false
     }
+    byId('watch-study').checked = data.watcher.includeStudyHours !== false
   }
 
   updateNtfyLink()
@@ -424,6 +425,7 @@ function renderHistory(data) {
 }
 
 async function load({ quiet = true } = {}) {
+  if (ui.stopped) return
   try {
     ui.data = await api('/api/state')
     render()
@@ -515,6 +517,7 @@ function wireEvents() {
             baseUrl: byId('notify-server').value.trim(),
             events: Object.fromEntries(EVENT_KINDS.map((kind) => [kind, byId(`event-${kind}`).checked])),
           },
+          watcher: { includeStudyHours: byId('watch-study').checked },
         },
       })
       ui.data = result.state
@@ -591,6 +594,20 @@ function wireEvents() {
         showToast(error.message, 'danger')
       }
     })
+  })
+
+  byId('stop-button').addEventListener('click', async () => {
+    if (!window.confirm('Stop Zermelo Alert? Warnings pause until you start it again.')) return
+    try {
+      await api('/api/stop', { method: 'POST' })
+      ui.stopped = true
+      const pill = byId('status-pill')
+      pill.className = 'pill'
+      pill.textContent = 'Stopped'
+      showToast('Zermelo Alert stopped. Start it again the same way you started it.')
+    } catch (error) {
+      showToast(error.message, 'danger')
+    }
   })
 
   document.addEventListener('visibilitychange', () => {

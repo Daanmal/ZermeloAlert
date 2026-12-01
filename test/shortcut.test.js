@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import {
@@ -110,6 +111,48 @@ describe('shortcut PowerShell commands', () => {
   })
 })
 
+describe('Windows background launcher', () => {
+  const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+
+  it('starts the batch file hidden and asks it to keep its output', () => {
+    const vbs = read('Start Zermelo Alert.vbs')
+    assert.match(vbs, /Install Zermelo Alert\.bat/)
+    assert.match(vbs, /--hidden/)
+    assert.match(vbs, /shell\.Run .*, 0, False/i)
+    assert.match(vbs, /Chr\(34\)/)
+  })
+
+  it('relaunches itself hidden once the libraries are installed', () => {
+    const bat = read('Install Zermelo Alert.bat')
+    assert.match(bat, /cscript\.exe .*Start Zermelo Alert\.vbs/)
+    assert.match(bat, /--hidden/)
+    assert.match(bat, /ZERMELO_ALERT_LOG/)
+    assert.match(bat, /Starting Zermelo Alert >"data\\launcher\.log"/)
+    assert.match(bat, /call "%~f0" --hidden >>"data\\launcher\.log" 2>&1/)
+    assert.match(bat, /if not defined HIDDEN pause/)
+  })
+
+  it('opens the log when a background start fails', () => {
+    const bat = read('Install Zermelo Alert.bat')
+    assert.match(bat, /:show_log/)
+    assert.match(bat, /start "" notepad\.exe "%~dp0data\\launcher\.log"/)
+    assert.equal(
+      (bat.match(/if defined HIDDEN call :show_log/g) ?? []).length,
+      2,
+      'both a missing Node.js and a failed install should open the log',
+    )
+
+    const stopped = bat.slice(bat.indexOf(':app_stopped'), bat.indexOf(':install_failed'))
+    assert.doesNotMatch(stopped, /:show_log/, 'a normal stop must not open the log')
+  })
+
+  it('points the desktop shortcut at the hidden launcher', () => {
+    const installer = read('installer/install.mjs')
+    assert.match(installer, /path\.join\(ROOT, 'Start Zermelo Alert\.vbs'\)/)
+    assert.match(installer, /if \(HIDDEN \|\| process\.platform !== 'win32'/)
+  })
+})
+
 describe('what the installer asks', () => {
   it('asks nothing when the shortcut already starts this copy', () => {
     assert.equal(shortcutOffer('current'), null)
@@ -124,7 +167,7 @@ describe('what the installer asks', () => {
 
   it('offers to replace a shortcut for another folder', () => {
     const offer = shortcutOffer('stale')
-    assert.match(offer.headline, /starts Zermelo Alert from another folder/)
+    assert.match(offer.headline, /starts Zermelo Alert in a different way or from another folder/)
     assert.match(offer.question, /^Replace the shortcut\? \[Y\/n\] $/)
     assert.match(offer.declined, /left as it is/)
   })

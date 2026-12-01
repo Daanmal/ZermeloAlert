@@ -8,6 +8,9 @@ export const POLL_SECONDS_DEFAULT = 60
 
 export const EVENT_KINDS = Object.freeze(['cancelled', 'removed', 'time', 'room', 'teacher', 'group'])
 
+/** Self-study and choice hours are watched by default; the dashboard can switch them off. */
+export const DEFAULT_INCLUDE_STUDY_HOURS = true
+
 /** Every kind of warning is on by default; the dashboard lets each one be switched off. */
 export const DEFAULT_EVENTS = Object.freeze({
   cancelled: true,
@@ -44,7 +47,7 @@ export function createEmptyState() {
       baseUrl: 'https://ntfy.sh',
       events: { ...DEFAULT_EVENTS },
     },
-    watcher: {},
+    watcher: { includeStudyHours: DEFAULT_INCLUDE_STUDY_HOURS },
     appointments: {},
     lessons: [],
     alerts: [],
@@ -70,10 +73,13 @@ function normalizeState(raw) {
         : base.notifications.baseUrl,
     events: normalizeEvents(notifications.events),
   }
-  state.watcher =
-    raw.watcher && typeof raw.watcher === 'object' && Number.isFinite(Number(raw.watcher.pollSeconds))
-      ? { pollSeconds: clampPollSeconds(raw.watcher.pollSeconds) }
-      : {}
+  const watcher = raw.watcher && typeof raw.watcher === 'object' ? raw.watcher : {}
+  state.watcher = {
+    ...(Number.isFinite(Number(watcher.pollSeconds))
+      ? { pollSeconds: clampPollSeconds(watcher.pollSeconds) }
+      : {}),
+    includeStudyHours: watcher.includeStudyHours !== false,
+  }
   state.appointments =
     raw.appointments && typeof raw.appointments === 'object' && !Array.isArray(raw.appointments)
       ? raw.appointments

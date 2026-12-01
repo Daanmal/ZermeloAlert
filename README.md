@@ -4,7 +4,7 @@ Zermelo Alert watches your Zermelo timetable and sends a notification to your ph
 
 It is a small program that runs on your own computer. You do not need to know how to program: you install one free program on your computer, download this app, and run the installer. The installer sets everything up and opens the dashboard in your browser.
 
-> **Important:** in this setup, the app only checks your timetable while it is running. Your computer must be on, awake and online, and the installer window must stay open. While the app is off or the computer is asleep, checks pause. When it runs again, it compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced. For all-day warnings, run it on a device that stays on — see [Keeping it running](#keeping-it-running).
+> **Important:** in this setup, the app only checks your timetable while it is running. Your computer must be on, awake and online, and the app must stay running. On Windows it runs in the background without a window; on Mac and Linux, keep the Terminal window open. While the app is off or the computer is asleep, checks pause. When it runs again, it compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced. For all-day warnings, run it on a device that stays on — see [Keeping it running](#keeping-it-running).
 
 ## What it warns you about
 
@@ -13,7 +13,8 @@ It is a small program that runs on your own computer. You do not need to know ho
 - A lesson's **time**, **room**, **teacher** or **group** changes, with the old and new value in the notification.
 - Several changes to the same lesson are combined into one notification, so a moved lesson does not ring four times.
 - Every warning type has its own switch: keep cancellations, for example, but turn off group changes.
-- Breaks, activities and meetings are ignored, and so are lessons that started more than 15 minutes ago.
+- **Self-study and choice hours** are watched too, including elective hours that Zermelo lists as an optional lesson or a study activity. Untick **Self-study and choice hours** to ignore them.
+- Breaks, meetings and other activities are ignored, and so are lessons that started more than 15 minutes ago.
 - The dashboard shows the next two weeks of your timetable and a history of warnings with their details.
 - Linking does **not** send a backlog of old cancellations, so your phone stays quiet during setup.
 
@@ -60,7 +61,7 @@ The app needs Node.js 20.11 or newer. The current LTS version is newer than that
 3. Open your Downloads folder and unzip the file:
    - **Windows:** right-click the ZIP → **Extract All…** → **Extract**.
    - **Mac:** double-click the ZIP.
-4. Move the extracted folder somewhere you will remember, such as **Documents**. The folder should contain `package.json`, `server`, `public`, `install.sh`, `Install Zermelo Alert.bat`, `Install Zermelo Alert.command` and this `README.md`. If you see only a folder inside a folder, open it until you find those files.
+4. Move the extracted folder somewhere you will remember, such as **Documents**. The folder should contain `package.json`, `server`, `public`, `install.sh`, `Install Zermelo Alert.bat`, `Install Zermelo Alert.command`, `Start Zermelo Alert.vbs` and this `README.md`. If you see only a folder inside a folder, open it until you find those files.
 5. Do not try to run the app from inside the ZIP preview. Extract it first.
 
 If you already received the app folder from someone else, you can skip this step.
@@ -97,7 +98,7 @@ The installer does the work: it checks Node.js, downloads the libraries the app 
 3. A black window opens and shows what it is doing. The first time it downloads the libraries; this can take a minute. Wait until it says the app is ready.
 4. The installer asks **Create the shortcut? [Y/n]**. Press **Enter** to put **Zermelo Alert** on your Desktop, so you can start the app later without opening this folder. Type `n` and press **Enter** to skip it. If the shortcut on your Desktop already starts this copy of the app, the installer does not ask again.
 5. Your browser opens on the dashboard by itself. If it does not, open <http://127.0.0.1:3000>.
-6. **Leave the black window open while you want warnings.** You can minimize it. Closing it stops the app.
+6. The black window is only needed for this first setup; closing it stops the app. From now on, double-click **Zermelo Alert** on your Desktop, or **Install Zermelo Alert.bat** if you skipped the shortcut. It starts the app in the background, without a command window, and opens the dashboard. Stop it with **Stop app** in the dashboard's Watcher card.
 
 ### Mac
 
@@ -124,16 +125,17 @@ If macOS opens the file in a text editor instead, or will not open it: open **Te
 - It checks that Node.js 20.11 or newer is installed. If it is missing or too old, it says what to do (and on Windows and Mac it opens the Node.js download page); install the **LTS** version and run the installer again.
 - It downloads the libraries the app needs, once. Later runs see they are already there and skip this step.
 - It starts the app, waits until the dashboard answers, and opens it in your browser.
-- On Windows, it offers a shortcut on your Desktop before opening the browser. The shortcut starts the same installer, so it checks the libraries, starts the app and opens the dashboard.
-- If Zermelo Alert is already running in another window, it opens the dashboard of that copy instead of starting a second one.
+- On Windows, it offers a shortcut on your Desktop before opening the browser. The shortcut starts a small hidden launcher, so later runs check the libraries, start the app and open the dashboard without a command window. The output of a background start is written to `data/launcher.log`, and that log opens automatically when a background start fails.
+- After the first install, double-clicking `Install Zermelo Alert.bat` also starts the app in the background.
+- If Zermelo Alert is already running, it opens the dashboard of that copy instead of starting a second one.
 
 The dashboard address is <http://127.0.0.1:3000> unless you changed `PORT` or `HOST`. `localhost` and `127.0.0.1` both mean “this computer”: the address only works on the computer that is running the app.
 
-To stop the app later, click the installer or terminal window and press **Ctrl + C**.
+To stop the app later on Windows, press **Stop app** in the dashboard's Watcher card. On Mac and Linux, click the Terminal window and press **Ctrl + C**.
 
 Do not double-click `public/index.html`; the dashboard only works through the running app.
 
-If something goes wrong, the window stays open and tells you what to do. See [Troubleshooting](#troubleshooting).
+If something goes wrong during a Windows background start, the error is written to `data/launcher.log`; see [Troubleshooting](#troubleshooting). When you run the installer directly, the window stays open and tells you what to do.
 
 ### If you prefer to type the commands yourself
 
@@ -193,17 +195,18 @@ The code can be used once. In exchange, the app receives a link that lasts about
 On the dashboard:
 
 - **Push warnings:** tick or untick **Cancelled lessons**, **Removed lessons**, **Time changes**, **Room changes**, **Teacher changes** and **Group changes**. Press **Save** after changing them.
-- **Watcher:** choose how often Zermelo is checked (60 seconds by default). The new interval is applied immediately and saved.
+- **Also watch:** **Self-study and choice hours** is ticked by default. It adds study periods and elective hours that Zermelo lists as an optional lesson or an activity. Untick it and press **Save** to ignore those hours.
+- **Watcher:** choose how often Zermelo is checked (60 seconds by default). The new interval is applied immediately and saved. **Stop app** stops the app until you start it again.
 
-The app ignores breaks, activities and meetings, and it does not warn about lessons that started more than 15 minutes ago. The dashboard always shows the current timetable, even for those lessons.
+The app ignores breaks, meetings and other activities, and it does not warn about lessons that started more than 15 minutes ago. Self-study and choice hours are the exception: they are watched unless you untick them. The dashboard always shows the current timetable, even for the ignored appointments.
 
 ## Keeping it running
 
 The app only checks the timetable while it is running, so:
 
-- Keep the installer (or terminal) window open. Minimize it instead of closing it. You can close the browser tab; the app keeps running in that window.
+- On Windows the app runs in the background without a window; you can close the browser tab. On Mac and Linux, keep the Terminal window open and minimize it instead of closing it.
 - Keep the computer awake and connected to the internet. A laptop with the lid closed usually goes to sleep, which pauses the checks; when it wakes, the app resumes by itself.
-- After a shutdown, or if you closed the window, start it again. On Windows, double-click **Zermelo Alert** on your Desktop; if you skipped the shortcut, run the installer again as in Step 4. On Mac and Linux, run the installer again as in Step 4 (on Linux that is `bash install.sh`). You do **not** need to install anything again; it starts the app and opens the dashboard. If you started the app with `npm start`, open a terminal in the app folder and run `npm start` again.
+- After a shutdown, or if you closed the window, start it again. On Windows, double-click **Zermelo Alert** on your Desktop, or run the installer again as in Step 4. If the shortcut does nothing, run `Install Zermelo Alert.bat` directly; Windows may block the hidden launcher (see Troubleshooting). On Mac and Linux, run the installer again as in Step 4 (on Linux that is `bash install.sh`). You do **not** need to install anything again; it starts the app and opens the dashboard. If you started the app with `npm start`, open a terminal in the app folder and run `npm start` again.
 - While the app is off, warnings are delayed rather than lost: the first check compares the timetable with the last saved state, so it can still warn about changes to lessons that are upcoming or started less than 15 minutes ago. Lessons that started more than 15 minutes ago are not announced.
 
 For warnings throughout the day, run the app on something that stays on: an old laptop, a Raspberry Pi, a home server, or a small VPS. The [Linux service example](#run-it-permanently-on-linux-systemd) shows how to start it automatically on Linux.
@@ -226,14 +229,16 @@ For warnings throughout the day, run the app on something that stays on: an old 
 | The installer cannot download the libraries | Check the internet connection and run the installer again; running it again is safe. School or company Wi-Fi can block downloads from npm, so try another network. |
 | The installer says Zermelo Alert is already running | Zermelo Alert is open in another window, and the installer opened its dashboard. Use that window; you do not need a second copy. |
 | The installer or app says the port is already in use | Another program, or another copy of Zermelo Alert, is using port 3000. Close it, or use another port. **Windows Command Prompt:** `set "PORT=3001" && npm start`. **Mac/Linux:** `PORT=3001 npm start`. Then open <http://localhost:3001>. |
-| The dashboard does not open | Is the installer or terminal window still running, and does it say the app is ready? Try <http://127.0.0.1:3000>. Look for red error text in the window. |
-| The test notification does not arrive | Press **Save** before **Send test**. Check that the topic in ntfy is exactly the same as the dashboard (including dashes). Make sure notifications are allowed for ntfy and battery saver is not blocking it. Try the ntfy web app. Check the installer or terminal window for errors. |
+| The dashboard does not open | Is the app still running? Try <http://127.0.0.1:3000>. On Windows, look in `data/launcher.log`; on Mac and Linux, look for red error text in the Terminal window. |
+| The test notification does not arrive | Press **Save** before **Send test**. Check that the topic in ntfy is exactly the same as the dashboard (including dashes). Make sure notifications are allowed for ntfy and battery saver is not blocking it. Try the ntfy web app. On Windows, check `data/launcher.log` for errors; on Mac and Linux, check the Terminal window. |
 | Zermelo says the link code is invalid or expired | Get a fresh code from **Koppelingen → Koppel App**. If you are already connected, press **Use a new link code**; otherwise paste the new code into the form and press **Connect Zermelo**. Codes are single-use and short-lived. Check that the school name is the part before `.zportal.nl`. |
 | Zermelo says the token was rejected | The link expired or was revoked. Reconnect with a new link code; your warning settings stay. |
 | No warning when a lesson changes | Check that the warning type is ticked and saved. The lesson must not have started more than 15 minutes ago. The app must be running. Wait up to one check interval (60 seconds by default). |
 | The app pauses when the computer sleeps | That is expected: the process is suspended. When the computer wakes, the next check catches up on lessons that are upcoming or started less than 15 minutes ago. Keep the computer awake or use an always-on device for checks while you are away. |
-| Windows asks “Terminate batch job (Y/N)?” after Ctrl + C | Press **Y**, or close the window. Zermelo Alert stops, and you can start it again with the installer. |
-| I closed the installer or terminal window by accident | Run the installer again the same way as in Step 4 (on Linux, `bash install.sh`), or open a terminal in the app folder and run `npm start`. The app reloads its saved timetable and can still warn about changes to lessons that are upcoming or started less than 15 minutes ago; lessons that started more than 15 minutes ago are not announced. |
+| Windows asks “Terminate batch job (Y/N)?” after Ctrl + C | Press **Y**, or close the window. Zermelo Alert stops, and you can start it again with the **Zermelo Alert** shortcut. |
+| Nothing happens when I double-click the **Zermelo Alert** shortcut | A failed background start opens `data/launcher.log` in Notepad. If no window opened at all, Windows may block the launcher that keeps the window hidden: double-click **Install Zermelo Alert.bat** in the app folder instead, and read the message there. |
+| The dashboard says it cannot reach the app after I pressed **Stop app** | The app is stopped. Double-click **Zermelo Alert** on your Desktop to start it again. |
+| I closed the installer or terminal window by accident | On Windows, double-click **Zermelo Alert** on your Desktop. Otherwise, run the installer again the same way as in Step 4 (on Linux, `bash install.sh`), or open a terminal in the app folder and run `npm start`. The app reloads its saved timetable and can still warn about changes to lessons that are upcoming or started less than 15 minutes ago; lessons that started more than 15 minutes ago are not announced. |
 
 ## Privacy and safety
 
@@ -242,11 +247,11 @@ For warnings throughout the day, run the app on something that stays on: an old 
 - On the public `ntfy.sh` server, anyone who knows your topic name can read the messages. Use the **Generate** button and keep the topic to yourself. If you run your own ntfy server, you can enter it under **Advanced → ntfy server**.
 - The app talks only to your Zermelo portal and your ntfy server.
 - To stop sharing access, press **Disconnect** on the dashboard (this forgets the token and timetable on your computer). You can also remove the app's access in the Zermelo portal if your school offers that.
-- To back up your link and settings, stop the app and copy `data/state.json` somewhere safe.
+- To back up your link and settings, stop the app (**Stop app** on Windows, **Ctrl + C** on Mac/Linux) and copy `data/state.json` somewhere safe.
 
 ## Updating the app
 
-1. Stop the app with **Ctrl + C**.
+1. Stop the app with **Stop app** in the dashboard on Windows, or **Ctrl + C** in the Terminal window on Mac and Linux.
 2. Copy the `data` folder somewhere safe. It contains your Zermelo link and settings.
 3. Download the new ZIP and extract it into a new folder.
 4. Copy your `data` folder into the new folder.
@@ -302,7 +307,7 @@ npm test
 3. Every check calls `GET /api/v3/appointments?user=…&start=…&end=…&fields=…` for the window from 12 hours ago to 14 days ahead.
 4. Appointments come back as *versions*. The newest version per `appointmentInstance` wins, so a cancelled lesson is the version with `cancelled: true`.
 5. The watcher compares each appointment with what it saw last time. A lesson that is now cancelled produces one warning; so does a changed time, room, teacher or group. Several changes to the same lesson are merged into one push, and a cancellation supersedes changes to the same lesson. A lesson that is no longer in the response (or arrives hidden) is announced as removed, using its last known time, teacher and room; a cancelled lesson that later disappears is not announced twice.
-6. Each warning type has its own switch. A change of a type that is switched off is forgotten, not replayed when the switch goes back on.
+6. Each warning type has its own switch. A change of a type that is switched off is forgotten, not replayed when the switch goes back on. Self-study and choice hours count as watchable too: Zermelo's `optional: true` (Keuzeles), the `choice`/`study` types, and activities whose subject names study or choice (`Zelfstudie`, `Keuze-uur`, `KWT`, …). The **Self-study and choice hours** switch turns this on or off.
 7. The warning is published to ntfy as JSON (`POST <server>/` with `topic`, `title`, `message`, `priority: 4`, `tags`, and `click` to the portal). The message names the lesson, the current time, every old → new value, and the school's own change note when Zermelo provides one.
 8. A failed send stays pending, with its old and new values, and is retried on the next check — including across a restart. History entries say whether the push was sent.
 
@@ -322,6 +327,7 @@ If five or more lessons vanish in one check, the removals are held for one confi
 | `installer/install.mjs` | Installer and launcher used by the three launcher files |
 | `installer/desktop-shortcut.mjs` | Optional Desktop shortcut, created through Windows PowerShell |
 | `installer/prompt.mjs` | Yes/no question in the installer window |
+| `Start Zermelo Alert.vbs` | Windows launcher that starts the app without a console window |
 | `server/store.js`   | Small JSON store on disk                                 |
 | `public/`           | Dashboard (plain HTML, CSS and JS, no build step)        |
 
@@ -329,7 +335,7 @@ If five or more lessons vanish in one check, the removals are held for one confi
 
 `Install Zermelo Alert.bat` (Windows), `Install Zermelo Alert.command` (macOS) and `install.sh` (Linux) all start `installer/install.mjs`. It checks Node.js, checks npm when it needs to install the libraries, runs `npm install` when the libraries are missing or were installed from an older lockfile, starts `server/index.js`, waits for `/api/health` to answer, and opens the dashboard in the default browser. Running it again detects the running instance and only opens the browser. `PORT` and `HOST` work as they do with `npm start`.
 
-On Windows it also offers a shortcut on the Desktop. The shortcut points at `Install Zermelo Alert.bat`, so starting it checks the libraries again, starts the app and opens the dashboard. The link is created through Windows PowerShell and the Windows scripting host; `public/icon.ico` is its icon, rendered from `public/favicon.svg`. A shortcut that starts another folder, for example an older download, is offered for replacement. When the automated step fails, or the user says no, the installer continues without a shortcut.
+On Windows it also offers a shortcut on the Desktop. The shortcut points at `Start Zermelo Alert.vbs`, a tiny hidden launcher: starting it checks the libraries, starts the app and opens the dashboard without a console window. A background start writes its output to `data/launcher.log`, and the launcher opens that file in Notepad when the start fails. `Install Zermelo Alert.bat` starts the same hidden launcher once the libraries are installed, so double-clicking it after setup also leaves no window open. The link is created through Windows PowerShell and the Windows scripting host; `public/icon.ico` is its icon, rendered from `public/favicon.svg`. A shortcut that starts another folder, for example an older download, is offered for replacement. When the automated step fails, or the user says no, the installer continues without a shortcut.
 
 ### API
 
@@ -338,8 +344,9 @@ On Windows it also offers a shortcut on the Desktop. The shortcut points at `Ins
 | `GET /api/state`               | Dashboard state (never includes the token) |
 | `POST /api/connect`            | `{ school, code }` — link Zermelo        |
 | `POST /api/disconnect`         | Remove the link and timetable            |
-| `PATCH /api/settings`          | `{ notifications: { enabled, topic, baseUrl, events }, watcher: { pollSeconds } }` |
+| `PATCH /api/settings`          | `{ notifications: { enabled, topic, baseUrl, events }, watcher: { pollSeconds, includeStudyHours } }` |
 | `POST /api/check`              | Run a check now                          |
+| `POST /api/stop`               | Stop the app (the dashboard's **Stop app** button) |
 | `POST /api/test-notification`  | Send a sample warning                    |
 | `GET /api/health`              | Liveness check                           |
 
@@ -349,7 +356,7 @@ On Windows it also offers a shortcut on the Desktop. The shortcut points at `Ins
 npm test
 ```
 
-The suite covers cancellation, change and removal detection, the per-type switches, merged changes, pending retries, the mass-removal confirmation and the check interval, plus an end-to-end run of the HTTP API against a mock Zermelo portal and a local ntfy sink. The installer's Windows shortcut code is covered as far as possible without Windows: the generated PowerShell commands, the shortcut status and the yes/no question. No Zermelo account or internet access is needed.
+The suite covers cancellation, change and removal detection, the per-type switches, the self-study/choice switch, merged changes, pending retries, the mass-removal confirmation and the check interval, plus an end-to-end run of the HTTP API against a mock Zermelo portal and a local ntfy sink. The installer's Windows shortcut code is covered as far as possible without Windows: the generated PowerShell commands, the shortcut status, the yes/no question and the hidden launcher files. No Zermelo account or internet access is needed.
 
 ### Run it permanently on Linux (systemd)
 
@@ -401,5 +408,6 @@ Do not forward the port straight to the internet.
 - A removal push uses the last known details of the lesson. A lesson that was already cancelled and later disappears does not send a second, removal warning.
 - If five or more lessons vanish in one check, the app waits one check before pushing the removals, so a temporary empty or partial Zermelo response cannot flood your phone. Single removals are immediate.
 - Removal detection follows Zermelo's appointment instance id. If a portal replaces an appointment with a new instance while keeping the same lesson, the old instance can be announced as removed even though the lesson is still on the timetable.
+- Self-study and choice hours are recognised from Zermelo's `optional` flag (Keuzeles), the `choice`/`study` types, or the subject of an activity (`zelfstudie`, `studie`, `keuze`, `KWT`, …). A school that names them differently may have them treated as an ordinary activity and ignored.
 - Turning a warning type off also drops any undelivered warning of that type; it is not replayed later.
 - The app is tested against the documented Zermelo v3 API with a mock portal. If your school's portal answers differently, the dashboard shows Zermelo's own error message; request shapes live in `server/zermelo.js`.

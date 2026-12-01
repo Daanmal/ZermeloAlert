@@ -4,14 +4,15 @@ const port = Number(process.env.PORT) || 3000
 const host = process.env.HOST || '127.0.0.1'
 
 let app
+let server
 try {
-  app = createApp()
+  app = createApp({ onStop: () => shutdown() })
 } catch (error) {
   console.error(`Zermelo Alert could not start: ${error.message}`)
   process.exit(1)
 }
 
-const server = app.listen(port, host, () => {
+server = app.listen(port, host, () => {
   const address = server.address()
   const boundHost = address && typeof address === 'object' ? address.address : host
   const boundPort = address && typeof address === 'object' ? address.port : port
@@ -27,14 +28,14 @@ server.on('error', (error) => {
 })
 
 let stopping = false
-function shutdown(signal) {
+function shutdown() {
   if (stopping) return
   stopping = true
-  console.log(`\n${signal} received, shutting down.`)
+  console.log('\nStopping Zermelo Alert.')
   app.locals.watcher.stop()
   server.close(() => process.exit(0))
   setTimeout(() => process.exit(0), 5000).unref()
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'))
-process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown())
+process.on('SIGTERM', () => shutdown())

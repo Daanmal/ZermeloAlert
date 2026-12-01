@@ -1,6 +1,27 @@
 /** Appointment types that count as a lesson worth warning about. */
 export const ALERTABLE_TYPES = new Set(['lesson', 'exam'])
 
+/** Types some portals use for choice hours instead of a normal lesson. */
+export const CHOICE_TYPES = new Set(['choice', 'study'])
+
+/**
+ * Self-study and choice hours matter even when Zermelo does not call them a
+ * lesson. Zermelo marks an elective lesson with `optional` (Keuzeles); other
+ * portals return the hour as an activity whose subject says what it is, such as
+ * "Zelfstudie" or "Keuze-uur". A normal lesson or exam is never matched by its
+ * subject alone.
+ */
+const STUDY_WORDS = /studie|study|keuze|choice|elective|kwt|huiswerk|stiltewerk|flex-?uur/i
+
+export function isStudyOrChoice(lesson) {
+  if (!lesson) return false
+  if (lesson.optional === true) return true
+  const type = typeof lesson.type === 'string' ? lesson.type.toLowerCase() : ''
+  if (CHOICE_TYPES.has(type)) return true
+  if (!type || ALERTABLE_TYPES.has(type)) return false
+  return STUDY_WORDS.test(String(lesson.subject ?? ''))
+}
+
 const asText = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
 const asBoolean = (value, fallback = false) => {
   if (typeof value === 'boolean') return value

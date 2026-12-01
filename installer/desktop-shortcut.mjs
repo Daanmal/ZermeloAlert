@@ -71,7 +71,7 @@ export function shortcutOffer(status) {
   if (status === 'stale') {
     return {
       headline:
-        'The shortcut on your Desktop starts Zermelo Alert from another folder, for example an older copy.',
+        'The shortcut on your Desktop starts Zermelo Alert in a different way or from another folder, for example an older copy.',
       question: 'Replace the shortcut? [Y/n] ',
       declined: 'The old shortcut was left as it is.',
     }

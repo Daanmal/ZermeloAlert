@@ -391,6 +391,60 @@ describe('planAlerts', () => {
     }
   })
 
+  it('warns about self-study and choice hours unless they are switched off', () => {
+    for (const type of ['activity', 'interlude']) {
+      const study = lesson({ type, subject: 'Zelfstudie' })
+      assert.equal(
+        planAlerts({ lessons: [study], previous: {}, baseline: true, nowSeconds: NOW }).alerts.length,
+        1,
+        `type ${type} on`,
+      )
+
+      const off = planAlerts({
+        lessons: [study],
+        previous: {},
+        baseline: true,
+        nowSeconds: NOW,
+        includeStudyHours: false,
+      })
+      assert.equal(off.alerts.length, 0, `type ${type} off`)
+      assert.deepEqual(off.next.a.pending, [])
+    }
+
+    const elective = lesson({ key: 'b', type: 'choice', subject: 'Workshop' })
+    assert.equal(planAlerts({ lessons: [elective], previous: {}, baseline: true, nowSeconds: NOW }).alerts.length, 1)
+
+    const trip = lesson({ key: 'c', type: 'activity', subject: 'Schoolreis' })
+    assert.equal(planAlerts({ lessons: [trip], previous: {}, baseline: true, nowSeconds: NOW }).alerts.length, 0)
+  })
+
+  it('does not announce switched-off study hours that disappear', () => {
+    const elective = lesson({ key: 'a', subject: 'Kunst', optional: true, cancelled: false })
+    const first = planAlerts({ lessons: [elective], previous: {}, baseline: true, nowSeconds: NOW })
+    assert.equal(first.alerts.length, 0)
+    assert.equal(first.next.a.snapshot.optional, true, 'the record remembers it is an elective hour')
+
+    const removedElective = planAlerts({
+      lessons: [],
+      previous: first.next,
+      baseline: true,
+      nowSeconds: NOW + 60,
+      includeStudyHours: false,
+    })
+    assert.equal(removedElective.alerts.length, 0)
+
+    const study = lesson({ key: 's', type: 'activity', subject: 'Zelfstudie', cancelled: false })
+    const studyFirst = planAlerts({ lessons: [study], previous: {}, baseline: true, nowSeconds: NOW })
+    const removedStudy = planAlerts({
+      lessons: [],
+      previous: studyFirst.next,
+      baseline: true,
+      nowSeconds: NOW + 60,
+      includeStudyHours: false,
+    })
+    assert.equal(removedStudy.alerts.length, 0)
+  })
+
   it('warns about cancelled exams', () => {
     const { alerts } = planAlerts({
       lessons: [lesson({ key: 'exam', type: 'exam' })],
@@ -569,6 +623,38 @@ describe('isAlertable', () => {
     assert.equal(isAlertableLesson(lesson({ type: 'exam', cancelled: false }), NOW), true)
     assert.equal(isAlertableLesson(lesson({ type: 'break', cancelled: false }), NOW), false)
     assert.equal(isAlertableLesson(lesson({ start: NOW - 16 * 60 }), NOW), false)
+  })
+
+  it('includes self-study and choice hours, and can switch them off', () => {
+    const study = lesson({ type: 'activity', subject: 'Zelfstudie' })
+    const elective = lesson({ type: 'lesson', subject: 'Kunst', optional: true })
+
+    assert.equal(isAlertableLesson(study, NOW), true)
+    assert.equal(isAlertableLesson(study, NOW, false), false)
+    assert.equal(isAlertableLesson(elective, NOW), true)
+    assert.equal(isAlertableLesson(elective, NOW, false), false)
+    assert.equal(isAlertableLesson(lesson({ type: 'choice', subject: 'Workshop' }), NOW), true)
+    assert.equal(isAlertableLesson(lesson({ type: 'activity', subject: 'Schoolreis' }), NOW), false)
+    assert.equal(isAlertableLesson(lesson({ subject: 'Studievaardigheden' }), NOW, false), true)
+  })
+})
+
+describe('Store', () => {
+  it('keeps the self-study switch and defaults it to on', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zermelo-alert-store-'))
+    try {
+      const file = join(dir, 'state.json')
+      const logger = { warn() {} }
+      const store = new Store(file, { logger })
+      store.update((state) => {
+        state.watcher = { ...state.watcher, includeStudyHours: false }
+      })
+
+      assert.equal(new Store(file, { logger }).get().watcher.includeStudyHours, false)
+      assert.equal(new Store(join(dir, 'fresh.json'), { logger }).get().watcher.includeStudyHours, true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

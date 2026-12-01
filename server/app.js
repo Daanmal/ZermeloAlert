@@ -99,6 +99,7 @@ export function createApp(options = {}) {
         timeZone,
         watchDays: watcher.watchDays,
         checking: watcher.isChecking,
+        includeStudyHours: state.watcher?.includeStudyHours !== false,
       },
       baselineAt: state.baselineAt ?? null,
       lastCheckAt: state.lastCheckAt ?? null,
@@ -238,9 +239,21 @@ export function createApp(options = {}) {
         pollSeconds = Math.round(seconds)
       }
 
+      let includeStudyHours = null
+      if (body.watcher && body.watcher.includeStudyHours !== undefined) {
+        if (typeof body.watcher.includeStudyHours !== 'boolean') {
+          throw new SettingsError('Choose whether to watch self-study and choice hours.')
+        }
+        includeStudyHours = body.watcher.includeStudyHours
+      }
+
       store.update((next) => {
         next.notifications = { enabled, topic, baseUrl, events }
-        if (pollSeconds !== null) next.watcher = { ...(next.watcher ?? {}), pollSeconds }
+        if (pollSeconds !== null || includeStudyHours !== null) {
+          next.watcher = { ...(next.watcher ?? {}) }
+          if (pollSeconds !== null) next.watcher.pollSeconds = pollSeconds
+          if (includeStudyHours !== null) next.watcher.includeStudyHours = includeStudyHours
+        }
       })
       if (pollSeconds !== null) watcher.setPollSeconds(pollSeconds)
       res.json({ ok: true, state: snapshot() })
@@ -273,6 +286,16 @@ export function createApp(options = {}) {
       res.json({ ...result, state: snapshot() })
     }),
   )
+
+  app.post('/api/stop', (req, res) => {
+    if (typeof options.onStop !== 'function') {
+      res.status(501).json({ error: 'Stopping from the dashboard is not available in this copy.' })
+      return
+    }
+    res.json({ ok: true })
+    // Let the response reach the browser before the app shuts down.
+    setImmediate(() => options.onStop())
+  })
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'Unknown API route.' })

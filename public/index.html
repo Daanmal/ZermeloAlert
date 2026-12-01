@@ -117,6 +117,15 @@
               <label class="check"><input type="checkbox" id="event-group" /> Group changes</label>
             </fieldset>
 
+            <fieldset class="events">
+              <legend>Also watch</legend>
+              <label class="check"><input type="checkbox" id="watch-study" /> Self-study and choice hours</label>
+            </fieldset>
+            <p class="hint">
+              Study periods and elective hours that Zermelo lists as an activity or optional lesson. Untick this
+              to watch only regular lessons and exams.
+            </p>
+
             <label class="field">
               <span>ntfy topic</span>
               <span class="input-row">
@@ -177,7 +186,17 @@
               <span>Check every</span>
               <select id="poll-interval"></select>
             </label>
-            <button class="btn" type="button" id="check-button">Check now</button>
+            <div class="actions">
+              <button class="btn" type="button" id="check-button">Check now</button>
+              <button
+                class="btn subtle"
+                type="button"
+                id="stop-button"
+                title="Stop Zermelo Alert until you start it again"
+              >
+                Stop app
+              </button>
+            </div>
           </div>
           <p class="error" id="watch-error" role="alert" hidden></p>
         </section>

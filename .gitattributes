@@ -1,5 +1,6 @@
-# Store the Windows launcher with CRLF bytes so ZIP downloads keep them.
+# Store the Windows launchers with CRLF bytes so ZIP downloads keep them.
 *.bat -text
+*.vbs -text
 # The Desktop shortcut icon is a binary file.
 *.ico binary
 *.command text eol=lf

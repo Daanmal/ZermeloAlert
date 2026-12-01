@@ -19,6 +19,7 @@ const zermelo = {
 }
 
 const ntfy = { messages: [], fail: false }
+let stopRequests = 0
 
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -161,6 +162,9 @@ describe('Zermelo Alert app', () => {
       ntfyBaseOverride: `http://127.0.0.1:${ntfyPort}`,
       pollMs: 60_000,
       logger: silentLogger,
+      onStop: () => {
+        stopRequests += 1
+      },
     })
 
     appServer = http.createServer(app)
@@ -530,6 +534,37 @@ describe('Zermelo Alert app', () => {
     assert.equal(reset.json.state.watcher.pollSeconds, 60)
   })
 
+  it('watches self-study and choice hours unless switched off', async () => {
+    const initial = await request('/api/state')
+    assert.equal(initial.json.watcher.includeStudyHours, true, 'on by default')
+
+    const off = await request('/api/settings', {
+      method: 'PATCH',
+      body: { watcher: { includeStudyHours: false } },
+    })
+    assert.equal(off.status, 200)
+    assert.equal(off.json.state.watcher.includeStudyHours, false)
+    assert.equal(off.json.state.watcher.pollSeconds, 60, 'the check interval stays put')
+
+    const saved = await request('/api/settings', {
+      method: 'PATCH',
+      body: { notifications: { topic: 'zermelo-alert-test' } },
+    })
+    assert.equal(saved.json.state.watcher.includeStudyHours, false, 'saving warnings keeps the switch')
+
+    const bad = await request('/api/settings', {
+      method: 'PATCH',
+      body: { watcher: { includeStudyHours: 'no' } },
+    })
+    assert.equal(bad.status, 400)
+
+    const on = await request('/api/settings', {
+      method: 'PATCH',
+      body: { watcher: { includeStudyHours: true } },
+    })
+    assert.equal(on.json.state.watcher.includeStudyHours, true)
+  })
+
   it('never exposes the Zermelo token through the API', async () => {
     const state = await request('/api/state')
     const serialized = JSON.stringify(state.json)
@@ -548,5 +583,15 @@ describe('Zermelo Alert app', () => {
     assert.deepEqual(result.json.state.alerts, [])
     assert.equal(result.json.state.lastCheckAt, null)
     assert.equal(result.json.state.stats.warningsSent, 0, 'the counter belongs to the current link')
+  })
+
+  it('stops the app from the dashboard', async () => {
+    const before = stopRequests
+    const result = await request('/api/stop', { method: 'POST' })
+
+    assert.equal(result.status, 200)
+    assert.equal(result.json.ok, true)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(stopRequests, before + 1)
   })
 })
