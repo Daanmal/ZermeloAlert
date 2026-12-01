@@ -132,6 +132,12 @@ describe('Windows background launcher', () => {
     assert.match(bat, /if not defined HIDDEN pause/)
   })
 
+  it('only calls Node.js too old for a confirmed old version', () => {
+    const bat = read('Install Zermelo Alert.bat')
+    assert.match(bat, /if errorlevel 2 if not errorlevel 3 goto need_node/)
+    assert.match(bat, /for \/f "delims=" %%v in \('node --version 2\^>nul'\) do echo Detected: Node\.js %%v/)
+  })
+
   it('opens the log when a background start fails', () => {
     const bat = read('Install Zermelo Alert.bat')
     assert.match(bat, /:show_log/)

@@ -30,6 +30,7 @@ import {
   shortcutOffer,
 } from './desktop-shortcut.mjs'
 import { askYesNo, cancelPrompt } from './prompt.mjs'
+import { findNpm } from './npm.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const NODE_DOWNLOAD = 'https://nodejs.org/en/download'
@@ -97,25 +98,16 @@ function checkNodeVersion() {
   if (!supported) {
     throw new FriendlyError(
       `Zermelo Alert needs Node.js ${MIN_NODE.join('.')} or newer.\n` +
-        `This computer has Node.js ${process.versions.node}.\n` +
+        `This computer is running Node.js ${process.versions.node} from ${process.execPath}.\n` +
         `Download the current LTS version from ${NODE_DOWNLOAD}, install it, and run this installer again.`,
     )
   }
 }
 
 function checkNpm() {
-  const probe =
-    process.platform === 'win32'
-      ? spawnSync('npm.cmd --version', { stdio: 'ignore', shell: true, timeout: 15000 })
-      : spawnSync('npm', ['--version'], { stdio: 'ignore', timeout: 15000 })
-
-  if (probe.error || probe.status !== 0) {
-    throw new FriendlyError(
-      'npm was not found. npm is installed together with Node.js,\n' +
-        `so install the current LTS version from ${NODE_DOWNLOAD} and run this installer again.\n` +
-        "On Linux you can also install npm with your distribution's package manager.",
-    )
-  }
+  const npm = findNpm()
+  if (!npm.ok) throw new FriendlyError(npm.message)
+  return npm
 }
 
 /**
@@ -175,21 +167,15 @@ function installLibraries(wasCancelled = () => false) {
     return
   }
 
-  checkNpm()
+  const npm = checkNpm()
+  if (npm.label !== 'npm from PATH') console.log(`      Using ${npm.label}.`)
   console.log('      Downloading the libraries Zermelo Alert needs. This can take a minute...')
-  const result =
-    process.platform === 'win32'
-      ? spawnSync('npm.cmd install --no-audit --no-fund', {
-          cwd: ROOT,
-          stdio: 'inherit',
-          shell: true,
-          env: { ...process.env, npm_config_update_notifier: 'false' },
-        })
-      : spawnSync('npm', ['install', '--no-audit', '--no-fund'], {
-          cwd: ROOT,
-          stdio: 'inherit',
-          env: { ...process.env, npm_config_update_notifier: 'false' },
-        })
+  const result = spawnSync(npm.command, npm.args, {
+    cwd: ROOT,
+    stdio: 'inherit',
+    env: { ...process.env, npm_config_update_notifier: 'false' },
+    shell: npm.shell,
+  })
 
   const cancelled =
     wasCancelled() ||

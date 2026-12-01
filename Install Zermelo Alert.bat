@@ -28,7 +28,9 @@ where node >nul 2>nul
 if errorlevel 1 goto need_node
 
 node -e "var v=process.versions.node.split('.').map(Number);process.exit((v[0]>20)||(v[0]===20&&v[1]>=11)?0:2)" >nul 2>nul
-if errorlevel 1 goto need_node
+rem Only exit code 2 means the version is too old. A broken node shim must
+rem fall through to the installer, which reports the real problem.
+if errorlevel 2 if not errorlevel 3 goto need_node
 
 node "installer\install.mjs" %*
 set "STATUS=%ERRORLEVEL%"
@@ -41,6 +43,10 @@ exit /b 0
 echo.
 echo Zermelo Alert needs Node.js 20.11 or newer.
 echo Node.js is missing or too old on this computer.
+echo.
+for /f "delims=" %%v in ('node --version 2^>nul') do echo Detected: Node.js %%v
+echo If "node --version" works in Command Prompt, this window may have an old PATH.
+echo Close this window and start the installer again.
 echo.
 echo   1. This will open the Node.js download page in your browser.
 echo   2. Download the LTS Windows Installer and open it.
