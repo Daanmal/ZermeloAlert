@@ -378,6 +378,13 @@ async function offerDesktopShortcut(isStopping) {
 }
 
 async function main() {
+  // The shortcut starts this file hidden. If the app is already answering,
+  // just open the dashboard; do not touch the libraries or the launcher log.
+  if (HIDDEN && (await isAppHealthy())) {
+    await openBrowser(DASHBOARD_URL)
+    return 0
+  }
+
   banner()
   checkFolder()
   checkNodeVersion()

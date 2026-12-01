@@ -103,7 +103,7 @@ The installer does the work: it checks Node.js, downloads the libraries the app 
 2. Run it. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**.
 3. Choose whether you want a **Desktop shortcut**, then click **Install**.
 4. Leave **Launch Zermelo Alert** ticked and click **Finish**. A setup window installs the app libraries, starts the app and opens the dashboard.
-5. Next time, use the **Zermelo Alert** shortcut. It runs in the background, without a command window. Stop it with **Stop app** in the dashboard's Watcher card.
+5. Next time, use the **Zermelo Alert** shortcut. It runs in the background, without a command window. Stop it with **Stop app** in the dashboard's Watcher card. Opening the shortcut while Zermelo Alert is already running reopens the dashboard instead of starting a second copy.
 
 The installer includes Node.js, so you do not need Step 1 when you use it. The first setup still needs an internet connection to download the app libraries.
 

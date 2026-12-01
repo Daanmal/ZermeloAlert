@@ -120,6 +120,10 @@ describe('Windows background launcher', () => {
     assert.match(vbs, /--hidden/)
     assert.match(vbs, /shell\.Run .*, 0, False/i)
     assert.match(vbs, /Chr\(34\)/)
+    assert.match(vbs, /WinHttp\.WinHttpRequest/)
+    assert.match(vbs, /url & "\/api\/health"/)
+    assert.match(vbs, /shell\.Run url, 1, False/)
+    assert.match(vbs, /WScript\.Quit/)
   })
 
   it('relaunches itself hidden once the libraries are installed', () => {
@@ -181,6 +185,7 @@ describe('Windows background launcher', () => {
     const installer = read('installer/install.mjs')
     assert.match(installer, /path\.join\(ROOT, 'Start Zermelo Alert\.vbs'\)/)
     assert.match(installer, /if \(HIDDEN \|\| process\.platform !== 'win32'/)
+    assert.match(installer, /if \(HIDDEN && \(await isAppHealthy\(\)\)\)/)
   })
 })
 
