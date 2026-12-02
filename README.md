@@ -443,10 +443,10 @@ Do not forward the port straight to the internet.
 The setup script is stored in the repository and attached to a GitHub release by the workflow. Push a version tag:
 
 ```text
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 `.github/workflows/release.yml` runs the tests and attaches `ZermeloAlert-Setup.bat` to the GitHub release. The script installs the app per user; it does not include Node.js, so users need Node.js 20.11 or newer. The first launch downloads the app's npm libraries.
 
-You can also create the tag and release from the GitHub website: **Releases** → **Draft a new release** → choose a new tag such as `v1.0.0` → **Publish release**. The workflow runs on the tag and adds the setup script to that release.
+You can also create the tag and release from the GitHub website: **Releases** → **Draft a new release** → choose a new tag such as `v1.1.0` → **Publish release**. The workflow runs on the tag and adds the setup script to that release.
