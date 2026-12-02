@@ -22,6 +22,9 @@ const APPOINTMENT_FIELDS = [
   'lastModified',
 ].join(',')
 
+/** The live schedule asks for its own fields instead of appointment fields. */
+const LIVESCHEDULE_FIELDS = 'appointments,status,replacements,week,user'
+
 export class ZermeloError extends Error {
   constructor(message, { status = 0, details = null } = {}) {
     super(message)
@@ -76,6 +79,42 @@ export function resolvePortal({ school, baseUrlOverride } = {}) {
 
   const host = normalizeSchoolHost(school)
   return { school: host.slice(0, -PORTAL_SUFFIX.length), host, portalUrl: `https://${host}` }
+}
+
+/**
+ * The week key Zermelo expects, for example `202649`: the ISO year and week
+ * number without a dash. ISO weeks start on Monday and belong to the year of
+ * their Thursday.
+ */
+export function isoWeekKey(timestamp) {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return null
+
+  const thursday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
+  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7))
+
+  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1)
+  const week = Math.ceil(((thursday.getTime() - yearStart) / 86_400_000 + 1) / 7)
+  return `${thursday.getUTCFullYear()}${String(week).padStart(2, '0')}`
+}
+
+/** Every ISO week that overlaps a window, oldest first. */
+export function isoWeeksInWindow(from, to) {
+  const start = Math.min(from, to)
+  const end = Math.max(from, to)
+  const weeks = []
+  const seen = new Set()
+
+  const add = (time) => {
+    const key = isoWeekKey(time)
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    weeks.push(key)
+  }
+
+  for (let time = start; time <= end; time += 86_400_000) add(time)
+  add(end)
+  return weeks
 }
 
 function readTokenPayload(payload) {
@@ -211,6 +250,46 @@ export class ZermeloClient {
       isStudent: user.isStudent === true,
       isEmployee: user.isEmployee === true,
     }
+  }
+
+  /**
+   * Choice hours and self-study are not part of `/appointments`; Zermelo only
+   * lists them on the live schedule of their week. One request covers one ISO
+   * week, so the add-on to the normal timetable costs a request per week.
+   */
+  async getLiveschedule({ token, userCode, from, to }) {
+    if (!userCode) return []
+
+    const appointments = []
+    const errors = []
+    const weeks = isoWeeksInWindow(from, to)
+
+    for (const week of weeks) {
+      try {
+        const response = await this.#request('/api/v3/liveschedule', {
+          token,
+          query: { student: userCode, week, fields: LIVESCHEDULE_FIELDS },
+        })
+        const days = Array.isArray(response?.data) ? response.data : []
+        for (const day of days) {
+          if (!Array.isArray(day?.appointments)) continue
+          for (const appointment of day.appointments) {
+            // The week covers more than the watch window: keep only what falls in it.
+            const start = Number(appointment?.start)
+            const end = Number(appointment?.end)
+            if (!Number.isFinite(start) || !Number.isFinite(end)) continue
+            if (start > to / 1000 || end < from / 1000) continue
+            appointments.push(appointment)
+          }
+        }
+      } catch (error) {
+        // A week that is not published yet must not hide the other weeks.
+        errors.push(error)
+      }
+    }
+
+    if (weeks.length > 0 && errors.length === weeks.length) throw errors[0]
+    return appointments
   }
 
   /** Appointments for one user in a window; `from`/`to` are milliseconds. */

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { ZermeloClient, ZermeloError, normalizeSchoolHost, resolvePortal } from '../server/zermelo.js'
+import {
+  ZermeloClient,
+  ZermeloError,
+  isoWeekKey,
+  isoWeeksInWindow,
+  normalizeSchoolHost,
+  resolvePortal,
+} from '../server/zermelo.js'
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -27,6 +34,23 @@ describe('normalizeSchoolHost', () => {
       host: 'mijnschool.zportal.nl',
       portalUrl: 'https://mijnschool.zportal.nl',
     })
+  })
+})
+
+describe('live schedule weeks', () => {
+  it('formats a date as the ISO year and week Zermelo asks for', () => {
+    assert.equal(isoWeekKey(Date.UTC(2026, 11, 1, 12)), '202649')
+    assert.equal(isoWeekKey(Date.UTC(2026, 0, 1, 12)), '202601')
+    assert.equal(isoWeekKey(Date.UTC(2027, 0, 1, 12)), '202653')
+    assert.equal(isoWeekKey(Number.NaN), null)
+  })
+
+  it('lists every ISO week a window touches, oldest first', () => {
+    assert.deepEqual(
+      isoWeeksInWindow(Date.UTC(2026, 10, 30, 8), Date.UTC(2026, 11, 16, 18)),
+      ['202649', '202650', '202651'],
+    )
+    assert.deepEqual(isoWeeksInWindow(Date.UTC(2026, 11, 1, 8), Date.UTC(2026, 11, 1, 18)), ['202649'])
   })
 })
 
@@ -108,6 +132,59 @@ describe('ZermeloClient', () => {
     assert.match(url.searchParams.get('fields'), /cancelled/)
     assert.equal(calls[0].init.headers.Authorization, 'Bearer abc123')
     assert.equal(appointments.length, 1)
+  })
+
+  it('reads the live schedule week by week for choice hours', async () => {
+    const calls = []
+    const client = new ZermeloClient({
+      baseUrl: 'https://mijnschool.zportal.nl',
+      fetchImpl: async (url) => {
+        const parsed = new URL(url)
+        calls.push(parsed)
+        const week = parsed.searchParams.get('week')
+        if (week === '202650') {
+          return jsonResponse({ response: { status: 404, message: 'Week not published' } }, 404)
+        }
+        return jsonResponse({
+          response: {
+            status: 200,
+            data: [
+              {
+                week,
+                appointments: [
+                  {
+                    appointmentInstance: null,
+                    id: null,
+                    start: 1_796_090_000,
+                    end: 1_796_092_700,
+                    appointmentType: 'choice',
+                    subjects: [],
+                  },
+                  { appointmentInstance: 1, start: 1, end: 2, appointmentType: 'lesson' },
+                ],
+              },
+            ],
+          },
+        })
+      },
+    })
+
+    const appointments = await client.getLiveschedule({
+      token: 'abc123',
+      userCode: 'u1',
+      from: 1_796_083_200_000,
+      to: 1_797_292_800_000,
+    })
+
+    assert.deepEqual(
+      calls.map((url) => url.searchParams.get('week')),
+      ['202649', '202650', '202651'],
+    )
+    assert.ok(calls.every((url) => url.pathname === '/api/v3/liveschedule'))
+    assert.ok(calls.every((url) => url.searchParams.get('student') === 'u1'))
+    assert.match(calls[0].searchParams.get('fields'), /appointments/)
+    assert.equal(appointments.length, 2, 'the unpublished week is skipped, the out-of-window lesson dropped')
+    assert.ok(appointments.every((appointment) => appointment.appointmentType === 'choice'))
   })
 
   it('asks the user to reconnect when Zermelo rejects the token', async () => {

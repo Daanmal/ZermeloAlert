@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { normalizeAppointments } from '../server/lessons.js'
+import { normalizeAppointments, withLiveChoiceHours } from '../server/lessons.js'
 
 const base = {
   appointmentInstance: 1001,
@@ -64,11 +64,64 @@ describe('normalizeAppointments', () => {
     )
   })
 
+  it('reads the live schedule type and labels an hour without a subject', () => {
+    const lessons = normalizeAppointments([
+      {
+        start: base.start,
+        end: base.end,
+        appointmentType: 'choice',
+        scheduleLastModified: 500,
+        subjects: [],
+      },
+      {
+        start: base.start + 3600,
+        end: base.end + 3600,
+        appointmentType: 'study',
+        subjects: [],
+      },
+    ])
+
+    assert.deepEqual(
+      lessons.map((lesson) => lesson.subject),
+      ['Choice hour', 'Self-study'],
+    )
+    assert.deepEqual(
+      lessons.map((lesson) => lesson.type),
+      ['choice', 'study'],
+    )
+    assert.equal(lessons[0].lastModified, 500)
+  })
+
   it('survives appointments without an instance id and without an end time', () => {
     const lessons = normalizeAppointments([{ id: 9, start: 1_800_000_000, subjects: ['Frans'] }])
 
     assert.equal(lessons.length, 1)
     assert.equal(lessons[0].key, '9')
     assert.equal(lessons[0].end, lessons[0].start)
+  })
+})
+
+describe('withLiveChoiceHours', () => {
+  it('adds the choice hours that the appointment list does not have', () => {
+    const live = [
+      { start: base.start + 7200, end: base.end + 7200, appointmentType: 'choice', subjects: [] },
+      { start: base.start + 10_800, end: base.end + 10_800, appointmentType: 'lesson', subjects: ['Frans'] },
+    ]
+
+    const merged = withLiveChoiceHours([base], live)
+
+    assert.equal(merged.length, 2)
+    assert.equal(merged[0], base, 'the appointments endpoint stays authoritative')
+    assert.equal(merged[1].appointmentType, 'choice')
+  })
+
+  it('does not add a choice hour the timetable already lists', () => {
+    const merged = withLiveChoiceHours([base], [{ ...base, appointmentType: 'choice' }])
+    assert.equal(merged.length, 1)
+  })
+
+  it('ignores live schedule lessons and missing lists', () => {
+    assert.deepEqual(withLiveChoiceHours([base], undefined), [base])
+    assert.equal(withLiveChoiceHours([], [{ start: base.start, end: base.end, appointmentType: 'lesson' }]).length, 0)
   })
 })

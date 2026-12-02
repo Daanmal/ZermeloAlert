@@ -4,6 +4,12 @@ export const ALERTABLE_TYPES = new Set(['lesson', 'exam'])
 /** Types some portals use for choice hours instead of a normal lesson. */
 export const CHOICE_TYPES = new Set(['choice', 'study'])
 
+/** What an hour without a subject is called in the dashboard. */
+const CHOICE_LABELS = new Map([
+  ['choice', 'Choice hour'],
+  ['study', 'Self-study'],
+])
+
 /**
  * Self-study and choice hours matter even when Zermelo does not call them a
  * lesson. Zermelo marks an elective lesson with `optional` (Keuzeles); other
@@ -58,23 +64,29 @@ export function normalizeAppointments(raw) {
     if (start === null) continue
 
     const key = String(appointment.appointmentInstance ?? appointment.id ?? `${start}-${end ?? start}`)
+    // `/appointments` calls the type `type`; `/liveschedule` calls it `appointmentType`.
+    const type = asText(appointment.type) ?? asText(appointment.appointmentType)
     const lesson = {
       key,
       id: appointment.id ?? null,
       start,
       end: end ?? start,
-      subject: firstOf(appointment.subjects) ?? asText(appointment.content) ?? 'Lesson',
+      subject:
+        firstOf(appointment.subjects) ??
+        asText(appointment.content) ??
+        CHOICE_LABELS.get(type?.toLowerCase()) ??
+        'Lesson',
       teachers: asList(appointment.teachers),
       locations: asList(appointment.locations),
       groups: asList(appointment.groups),
-      type: asText(appointment.type),
+      type,
       cancelled: asBoolean(appointment.cancelled),
       valid: asBoolean(appointment.valid, true),
       hidden: asBoolean(appointment.hidden),
       optional: asBoolean(appointment.optional),
       changeDescription: asText(appointment.changeDescription),
       schedulerRemark: asText(appointment.schedulerRemark),
-      lastModified: asNumber(appointment.lastModified) ?? 0,
+      lastModified: asNumber(appointment.lastModified) ?? asNumber(appointment.scheduleLastModified) ?? 0,
     }
 
     const current = byKey.get(key)
@@ -84,4 +96,47 @@ export function normalizeAppointments(raw) {
   return [...byKey.values()]
     .filter((lesson) => !lesson.hidden)
     .sort((a, b) => a.start - b.start || a.subject.localeCompare(b.subject))
+}
+
+function isLiveChoiceAppointment(appointment) {
+  const type = asText(appointment?.type) ?? asText(appointment?.appointmentType)
+  return Boolean(type && CHOICE_TYPES.has(type.toLowerCase()))
+}
+
+function appointmentIdentity(appointment) {
+  const start = asNumber(appointment?.start)
+  const end = asNumber(appointment?.end) ?? start
+  return {
+    key: String(appointment?.appointmentInstance ?? appointment?.id ?? `${start}-${end}`),
+    slot: `${start}-${end}`,
+  }
+}
+
+/**
+ * `/appointments` leaves choice hours and self-study out; `/liveschedule` has
+ * them. Add only the choice hours the normal timetable does not already list,
+ * so the appointments endpoint stays authoritative for everything it returns.
+ */
+export function withLiveChoiceHours(appointments, liveAppointments) {
+  const list = Array.isArray(appointments) ? appointments : []
+  const knownKeys = new Set()
+  const knownSlots = new Set()
+
+  for (const appointment of list) {
+    const { key, slot } = appointmentIdentity(appointment)
+    knownKeys.add(key)
+    knownSlots.add(slot)
+  }
+
+  const extras = []
+  for (const appointment of Array.isArray(liveAppointments) ? liveAppointments : []) {
+    if (!isLiveChoiceAppointment(appointment)) continue
+    const { key, slot } = appointmentIdentity(appointment)
+    if (knownKeys.has(key) || knownSlots.has(slot)) continue
+    knownKeys.add(key)
+    knownSlots.add(slot)
+    extras.push(appointment)
+  }
+
+  return extras.length > 0 ? [...list, ...extras] : list
 }

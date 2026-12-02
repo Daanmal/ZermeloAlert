@@ -75,6 +75,7 @@ function apiAppointment(overrides = {}) {
 
 function harness({
   appointments,
+  liveschedule = [],
   notifications = {
     enabled: true,
     topic: 'test-topic',
@@ -118,6 +119,9 @@ function harness({
   const client = {
     async getAppointments() {
       return typeof appointments === 'function' ? appointments() : appointments
+    },
+    async getLiveschedule() {
+      return typeof liveschedule === 'function' ? liveschedule() : liveschedule
     },
     async refresh() {
       throw new Error('No refresh token')
@@ -1269,5 +1273,80 @@ describe('Watcher', () => {
     assert.equal(result.ok, false)
     assert.match(result.error, /bad day/)
     assert.match(state.lastError.message, /bad day/)
+  })
+
+  it('adds choice hours from the live schedule to the timetable', async () => {
+    const start = NOW + 7200
+    const liveschedule = [
+      {
+        appointmentInstance: null,
+        id: null,
+        start,
+        end: start + 2700,
+        appointmentType: 'choice',
+        subjects: [],
+        cancelled: false,
+      },
+    ]
+    const { watcher, state } = harness({ appointments: [apiAppointment()], liveschedule })
+
+    const result = await watcher.check('test')
+
+    assert.equal(result.ok, true)
+    assert.equal(state.lessons.length, 2)
+    const added = state.lessons.find((lesson) => lesson.type === 'choice')
+    assert.equal(added.subject, 'Choice hour')
+    assert.equal(added.key, `${start}-${start + 2700}`)
+  })
+
+  it('warns when a choice hour from the live schedule is cancelled', async () => {
+    const start = NOW + 7200
+    let cancelled = false
+    const liveschedule = () => [
+      {
+        appointmentInstance: null,
+        id: null,
+        start,
+        end: start + 2700,
+        appointmentType: 'choice',
+        subjects: [],
+        cancelled,
+      },
+    ]
+    const { watcher, state, sent } = harness({ appointments: [], liveschedule })
+    await watcher.check('test')
+
+    cancelled = true
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'Lesson cancelled: Choice hour')
+    assert.equal(state.lessons[0].cancelled, true)
+  })
+
+  it('keeps checking the timetable when the live schedule cannot be read', async () => {
+    const { store, state } = harness({ appointments: [apiAppointment()] })
+
+    const resilient = new Watcher({
+      store,
+      clientFactory: () => ({
+        async getAppointments() {
+          return [apiAppointment()]
+        },
+        async getLiveschedule() {
+          throw new Error('Zermelo does not allow the live schedule (403)')
+        },
+      }),
+      notifier: { async sendAlert() {} },
+      now: () => NOW * 1000,
+      logger: { warn() {} },
+    })
+
+    const result = await resilient.check('test')
+
+    assert.equal(result.ok, true)
+    assert.equal(state.lessons.length, 1)
+    assert.equal(state.lastError, null)
   })
 })

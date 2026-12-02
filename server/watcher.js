@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { DEFAULT_EVENTS, MAX_ALERTS, clampPollSeconds, normalizeEvents } from './store.js'
-import { ALERTABLE_TYPES, isStudyOrChoice, normalizeAppointments } from './lessons.js'
+import { ALERTABLE_TYPES, isStudyOrChoice, normalizeAppointments, withLiveChoiceHours } from './lessons.js'
 import { buildLessonAlert } from './notifier.js'
 import { ZermeloError } from './zermelo.js'
 
@@ -303,6 +303,7 @@ export class Watcher {
   #inFlight = null
   #timer = null
   #generation = 0
+  #lastLiveScheduleError = null
 
   constructor({
     store,
@@ -419,16 +420,46 @@ export class Watcher {
       await this.#refreshIfNeeded(connection, client, nowMs)
       if (generation !== this.#generation) return { ok: false, stale: true }
 
+      const from = nowMs - 12 * 60 * 60 * 1000
+      const to = nowMs + this.#watchDays * 24 * 60 * 60 * 1000
       const appointments = await client.getAppointments({
         token: connection.accessToken,
         userCode: connection.userCode || '~me',
-        from: nowMs - 12 * 60 * 60 * 1000,
-        to: nowMs + this.#watchDays * 24 * 60 * 60 * 1000,
+        from,
+        to,
       })
 
       if (generation !== this.#generation) return { ok: false, stale: true }
 
-      const lessons = normalizeAppointments(appointments)
+      // Choice hours and self-study only exist on the live schedule. Without
+      // them the dashboard shows an incomplete timetable.
+      let liveAppointments = []
+      if (
+        connection.userCode &&
+        connection.isStudent !== false &&
+        typeof client.getLiveschedule === 'function'
+      ) {
+        try {
+          liveAppointments = await client.getLiveschedule({
+            token: connection.accessToken,
+            userCode: connection.userCode,
+            from,
+            to,
+          })
+          this.#lastLiveScheduleError = null
+        } catch (error) {
+          const message = error?.message ?? 'Could not read the live schedule.'
+          // Warn once per distinct problem instead of on every poll.
+          if (message !== this.#lastLiveScheduleError) {
+            this.#lastLiveScheduleError = message
+            this.#logger.warn?.(`[zermelo-alert] choice hours unavailable: ${message}`)
+          }
+        }
+
+        if (generation !== this.#generation) return { ok: false, stale: true }
+      }
+
+      const lessons = normalizeAppointments(withLiveChoiceHours(appointments, liveAppointments))
       if (lessons.length > 400) {
         throw new ZermeloError(
           `Zermelo returned ${lessons.length} appointments, which is far more than one person's timetable. Nothing was changed and no warnings were sent; check that the link code belongs to your own account.`,
