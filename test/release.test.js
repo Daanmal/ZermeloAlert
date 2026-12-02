@@ -21,4 +21,44 @@ describe('Windows release installer', () => {
     assert.match(iss, /Install Zermelo Alert\.bat/)
     assert.match(iss, /Start Zermelo Alert\.vbs/)
   })
+
+  it('offers the downloaded setup script in the release', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /ZermeloAlert-Setup\.bat/)
+  })
+})
+
+describe('Windows setup script', () => {
+  const setup = read('ZermeloAlert-Setup.bat')
+
+  it('downloads the app ZIP and extracts it to a temporary folder', () => {
+    assert.match(setup, /archive\/refs\/heads\/main\.zip/)
+    assert.match(setup, /Invoke-WebRequest[\s\S]*Expand-Archive/)
+    assert.match(setup, /TEMP_ROOT=%TEMP%\\ZermeloAlert-Setup/)
+  })
+
+  it('copies the app per user and keeps data and the installed libraries', () => {
+    assert.match(setup, /INSTALL_DIR=%LOCALAPPDATA%\\Programs\\ZermeloAlert/)
+    assert.match(setup, /robocopy[^\r\n]*\/E \/XD data node_modules/)
+    assert.match(setup, /if errorlevel 8 goto copy_failed/)
+  })
+
+  it('runs the app installer from the installed folder', () => {
+    assert.match(setup, /call "%INSTALL_DIR%\\Install Zermelo Alert\.bat"/)
+    assert.match(setup, /cd \/d "%INSTALL_DIR%"/)
+  })
+
+  it('does not overwrite a running copy', () => {
+    assert.match(setup, /\/api\/health/)
+    assert.match(setup, /if "%ERRORLEVEL%"=="10" goto app_running/)
+    assert.match(setup, /Stop it with "Stop app" in the dashboard/)
+  })
+
+  it('strands no temporary files behind and explains failures', () => {
+    assert.match(setup, /rd \/s \/q "%TEMP_ROOT%"/)
+    assert.match(setup, /:download_failed/)
+    assert.match(setup, /:extract_failed/)
+    assert.match(setup, /:copy_failed/)
+    assert.match(setup, /pause/)
+  })
 })

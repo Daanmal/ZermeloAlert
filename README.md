@@ -107,6 +107,14 @@ The installer does the work: it checks Node.js, downloads the libraries the app 
 
 The installer includes Node.js, so you do not need Step 1 when you use it. The first setup still needs an internet connection to download the app libraries.
 
+### Windows setup script (no .exe needed)
+
+If the release has no `.exe`, or Windows will not run it, download **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)** and double-click it. It downloads the latest app, installs it for your user in `%LOCALAPPDATA%\Programs\ZermeloAlert`, keeps an existing `data` folder and `node_modules`, and runs the app's installer.
+
+**Node.js must already be installed** (Step 1); unlike the `.exe`, this script does not include it. If Zermelo Alert is already running, stop it with **Stop app** first, then run the script. Windows may show **Windows protected your PC** because the file came from the internet: choose **More info**, then **Run anyway**.
+
+Running the script again updates the app without losing your Zermelo link, settings or warning history.
+
 ### Windows (ZIP or manual install)
 
 If you downloaded the ZIP instead of the installer, follow these steps.
@@ -357,6 +365,8 @@ If five or more lessons vanish in one check, the removals are held for one confi
 
 The Windows release installer is built by `.github/workflows/release.yml` from `installer/windows/ZermeloAlert.iss`. It is a per-user Inno Setup package that bundles the current Node.js LTS and the app, installs under `%LOCALAPPDATA%\Programs\ZermeloAlert`, creates the Start Menu and optional Desktop shortcuts, and runs the app's installer after setup. The first launch still downloads the npm libraries.
 
+`ZermeloAlert-Setup.bat` is the one-file fallback attached to the release. It downloads the app ZIP from `main`, extracts it to a temporary folder, copies the files to `%LOCALAPPDATA%\Programs\ZermeloAlert` (keeping `data` and `node_modules`), and runs `Install Zermelo Alert.bat`. It does not include Node.js, and it refuses to overwrite a copy that is still running.
+
 On Windows it also offers a shortcut on the Desktop. The shortcut points at `Start Zermelo Alert.vbs`, a tiny hidden launcher: starting it checks the libraries, starts the app and opens the dashboard without a console window. A background start writes its output to `data/launcher.log`, and the launcher opens that file in Notepad when the start fails. `Install Zermelo Alert.bat` starts the same hidden launcher once the libraries are installed, so double-clicking it after setup also leaves no window open. The link is created through Windows PowerShell and the Windows scripting host; `public/icon.ico` is its icon, rendered from `public/favicon.svg`. A shortcut that starts another folder, for example an older download, is offered for replacement. When the automated step fails, or the user says no, the installer continues without a shortcut.
 
 ### API
@@ -443,6 +453,6 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-`.github/workflows/release.yml` runs the tests, downloads the current Node.js LTS, compiles `installer/windows/ZermeloAlert.iss` with Inno Setup, and attaches `ZermeloAlert-Setup.exe` to the GitHub release. The installer is per-user, includes Node.js, and creates the shortcuts. The first launch downloads the app's npm libraries.
+`.github/workflows/release.yml` runs the tests, downloads the current Node.js LTS, compiles `installer/windows/ZermeloAlert.iss` with Inno Setup, and attaches `ZermeloAlert-Setup.exe` and `ZermeloAlert-Setup.bat` to the GitHub release. The installer is per-user, includes Node.js, and creates the shortcuts. The first launch downloads the app's npm libraries.
 
 You can also create the tag and release from the GitHub website: **Releases** → **Draft a new release** → choose a new tag such as `v1.0.0` → **Publish release**. The workflow runs on the tag and adds the installer to that release.

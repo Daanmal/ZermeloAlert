@@ -67,7 +67,9 @@ jobs:
       - name: Attach the installer to the release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ZermeloAlert-Setup.exe
+          files: |
+            dist/ZermeloAlert-Setup.exe
+            ZermeloAlert-Setup.bat
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
