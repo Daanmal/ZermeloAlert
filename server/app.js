@@ -14,12 +14,24 @@ import {
 import { Watcher } from './watcher.js'
 import { DEFAULT_NTFY_SERVER, NotifyError, sendNtfy, validateServer, validateTopic } from './notifier.js'
 import { ZermeloClient, ZermeloError, resolvePortal } from './zermelo.js'
+import { UpdateError, createUpdater } from './updater.js'
 import { isValidTimeZone } from './format.js'
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const PUBLIC_DIR = path.join(ROOT, 'public')
 
 class SettingsError extends Error {}
+
+/** A browser form on another site must not be able to start an update here. */
+function isSameOrigin(request) {
+  const origin = request.get('origin')
+  if (!origin) return true
+  try {
+    return new URL(origin).host === request.get('host')
+  } catch {
+    return false
+  }
+}
 
 function connectionStatus(connection, nowSeconds) {
   if (!connection?.expiresAt) return 'ok'
@@ -68,6 +80,18 @@ export function createApp(options = {}) {
     logger,
     clientFactory: (connection) => new ZermeloClient({ baseUrl: portalBaseOverride ?? connection.portalUrl }),
   })
+
+  const updater =
+    options.updater ??
+    createUpdater({
+      root: ROOT,
+      dataFile,
+      fetchImpl: options.updateFetchImpl,
+      platform: options.platform,
+      localAppData: options.localAppData,
+      spawnImpl: options.spawnImpl,
+      logger,
+    })
 
   const snapshot = () => {
     const state = store.get()
@@ -126,7 +150,10 @@ export function createApp(options = {}) {
     } catch (error) {
       if (res.headersSent) return next(error)
       const known =
-        error instanceof ZermeloError || error instanceof NotifyError || error instanceof SettingsError
+        error instanceof ZermeloError ||
+        error instanceof NotifyError ||
+        error instanceof SettingsError ||
+        error instanceof UpdateError
       res.status(known ? 400 : 500).json({
         error: error?.message ?? 'Something went wrong.',
         details: error?.details ?? null,
@@ -287,15 +314,59 @@ export function createApp(options = {}) {
     }),
   )
 
-  app.post('/api/stop', (req, res) => {
-    if (typeof options.onStop !== 'function') {
-      res.status(501).json({ error: 'Stopping from the dashboard is not available in this copy.' })
-      return
-    }
-    res.json({ ok: true })
-    // Let the response reach the browser before the app shuts down.
-    setImmediate(() => options.onStop())
-  })
+  app.get(
+    '/api/update',
+    route(async (req, res) => {
+      res.json(await updater.check())
+    }),
+  )
+
+  app.post(
+    '/api/update',
+    route(async (req, res) => {
+      if (!isSameOrigin(req)) {
+        res.status(403).json({ error: 'This update request did not come from the dashboard.' })
+        return
+      }
+      if (req.body?.confirm !== true) {
+        throw new UpdateError('Confirm the update before installing it.')
+      }
+
+      const status = await updater.check()
+      if (!status.updateAvailable) throw new UpdateError('Zermelo Alert is already up to date.')
+      if (!status.canUpdate) {
+        throw new UpdateError(
+          'This app cannot update itself. Download ZermeloAlert-Setup.bat from GitHub and run it to update.',
+        )
+      }
+      if (typeof options.onStop !== 'function') {
+        throw new UpdateError('Updating from the dashboard is not available in this copy.')
+      }
+
+      await updater.start({
+        commit: status.latestCommit,
+        port: options.port ?? req.socket.localPort,
+        host: options.host,
+      })
+      res.json({ ok: true, commit: status.latestCommit })
+      // The setup script waits a few seconds, then replaces the files; this
+      // process must be gone by then.
+      setImmediate(() => options.onStop())
+    }),
+  )
+
+  app.post(
+    '/api/stop',
+    (req, res) => {
+      if (typeof options.onStop !== 'function') {
+        res.status(501).json({ error: 'Stopping from the dashboard is not available in this copy.' })
+        return
+      }
+      res.json({ ok: true })
+      // Let the response reach the browser before the app shuts down.
+      setImmediate(() => options.onStop())
+    },
+  )
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'Unknown API route.' })

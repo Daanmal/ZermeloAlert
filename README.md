@@ -269,7 +269,7 @@ For warnings throughout the day, run the app on something that stays on: an old 
 
 ## Updating the app
 
-If you installed with the **Zermelo Alert** setup script, download and run it again. It replaces the app files and keeps your `data` folder. The steps below are for the ZIP install.
+If you installed with the **Zermelo Alert** setup script, you can update from the dashboard. Open the **App** card and press **Update app**: the app downloads the latest version from GitHub, keeps your `data` folder and restarts. The dashboard closes for a moment while that happens. The same card shows whether a newer version is available. You can still download and run the setup script again instead. The steps below are for the ZIP install.
 
 1. Stop the app with **Stop app** in the dashboard on Windows, or **Ctrl + C** in the Terminal window on Mac and Linux.
 2. Copy the `data` folder somewhere safe. It contains your Zermelo link and settings.
@@ -344,6 +344,7 @@ If five or more lessons vanish in one check, the removals are held for one confi
 | `server/lessons.js` | Appointment versions → lessons                          |
 | `server/watcher.js` | Polling, cancellation/change/removal detection, alert history |
 | `server/notifier.js`| ntfy delivery and warning text                           |
+| `server/updater.js` | GitHub update check and the Windows updater              |
 | `server/app.js`     | HTTP API and static dashboard                            |
 | `installer/install.mjs` | Installer and launcher used by the three launcher files |
 | `installer/desktop-shortcut.mjs` | Optional Desktop shortcut, created through Windows PowerShell |
@@ -356,7 +357,7 @@ If five or more lessons vanish in one check, the removals are held for one confi
 
 `Install Zermelo Alert.bat` (Windows), `Install Zermelo Alert.command` (macOS) and `install.sh` (Linux) all start `installer/install.mjs`. It checks Node.js, checks npm when it needs to install the libraries, runs `npm install` when the libraries are missing or were installed from an older lockfile, starts `server/index.js`, waits for `/api/health` to answer, and opens the dashboard in the default browser. It uses npm from PATH and falls back to the npm bundled with the running Node.js when that command cannot start. On Windows the launcher looks for Node.js on PATH first and then in the usual install folders, so a stale Explorer PATH does not block startup. Running it again detects the running instance and only opens the browser. `PORT` and `HOST` work as they do with `npm start`.
 
-`ZermeloAlert-Setup.bat` is the one-file Windows setup script attached to the release. It downloads the app ZIP from `main`, extracts it to a temporary folder, copies the files to `%LOCALAPPDATA%\Programs\ZermeloAlert` (keeping `data` and `node_modules`), and runs `Install Zermelo Alert.bat`. It does not include Node.js, and it refuses to overwrite a copy that is still running.
+`ZermeloAlert-Setup.bat` is the one-file Windows setup script attached to the release. It downloads the app ZIP from `main`, extracts it to a temporary folder, copies the files to `%LOCALAPPDATA%\Programs\ZermeloAlert` (keeping `data` and `node_modules`), and runs `Install Zermelo Alert.bat`. It does not include Node.js, and it refuses to overwrite a copy that is still running. The dashboard's **Update app** button runs the same script with `/hidden`, which restarts the app through the hidden launcher.
 
 On Windows it also offers a shortcut on the Desktop. The shortcut points at `Start Zermelo Alert.vbs`, a tiny hidden launcher: starting it checks the libraries, starts the app and opens the dashboard without a console window. A background start writes its output to `data/launcher.log`, and the launcher opens that file in Notepad when the start fails. `Install Zermelo Alert.bat` starts the same hidden launcher once the libraries are installed, so double-clicking it after setup also leaves no window open. The link is created through Windows PowerShell and the Windows scripting host; `public/icon.ico` is its icon, rendered from `public/favicon.svg`. A shortcut that starts another folder, for example an older download, is offered for replacement. When the automated step fails, or the user says no, the installer continues without a shortcut.
 
@@ -369,6 +370,8 @@ On Windows it also offers a shortcut on the Desktop. The shortcut points at `Sta
 | `POST /api/disconnect`         | Remove the link and timetable            |
 | `PATCH /api/settings`          | `{ notifications: { enabled, topic, baseUrl, events }, watcher: { pollSeconds, includeStudyHours } }` |
 | `POST /api/check`              | Run a check now                          |
+| `GET /api/update`              | Check GitHub for a newer version         |
+| `POST /api/update`             | `{ confirm: true }` — update and restart (installed Windows app) |
 | `POST /api/stop`               | Stop the app (the dashboard's **Stop app** button) |
 | `POST /api/test-notification`  | Send a sample warning                    |
 | `GET /api/health`              | Liveness check                           |
@@ -379,7 +382,7 @@ On Windows it also offers a shortcut on the Desktop. The shortcut points at `Sta
 npm test
 ```
 
-The suite covers cancellation, change and removal detection, the per-type switches, the self-study/choice switch, merged changes, pending retries, the mass-removal confirmation and the check interval, plus an end-to-end run of the HTTP API against a mock Zermelo portal and a local ntfy sink. The installer's Windows shortcut code is covered as far as possible without Windows: the generated PowerShell commands, the shortcut status, the yes/no question, the hidden launcher files and the npm fallback used by the installer. No Zermelo account or internet access is needed.
+The suite covers cancellation, change and removal detection, the per-type switches, the self-study/choice switch, merged changes, pending retries, the mass-removal confirmation and the check interval, plus an end-to-end run of the HTTP API against a mock Zermelo portal and a local ntfy sink. The updater's GitHub check, refusal paths and downloaded setup script are covered too. The installer's Windows shortcut code is covered as far as possible without Windows: the generated PowerShell commands, the shortcut status, the yes/no question, the hidden launcher files and the npm fallback used by the installer. No Zermelo account or internet access is needed.
 
 ### Run it permanently on Linux (systemd)
 

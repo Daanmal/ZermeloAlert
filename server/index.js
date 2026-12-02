@@ -6,7 +6,7 @@ const host = process.env.HOST || '127.0.0.1'
 let app
 let server
 try {
-  app = createApp({ onStop: () => shutdown() })
+  app = createApp({ onStop: () => shutdown(), port, host })
 } catch (error) {
   console.error(`Zermelo Alert could not start: ${error.message}`)
   process.exit(1)

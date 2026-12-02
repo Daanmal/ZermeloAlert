@@ -3,7 +3,16 @@ const FALLBACK_TIME_ZONE = 'Europe/Amsterdam'
 const EVENT_KINDS = ['cancelled', 'removed', 'time', 'room', 'teacher', 'group']
 const POLL_OPTIONS = [30, 60, 120, 300, 600]
 
-const ui = { data: null, toastTimer: null, showConnectForm: false, notifyDirty: false, stopped: false }
+const ui = {
+  data: null,
+  toastTimer: null,
+  showConnectForm: false,
+  notifyDirty: false,
+  stopped: false,
+  update: null,
+  updateChecked: false,
+  updating: false,
+}
 const formatters = new Map()
 
 const byId = (id) => document.getElementById(id)
@@ -163,6 +172,7 @@ function render() {
   renderWatcher(data)
   renderSchedule(data)
   renderHistory(data)
+  renderUpdate()
 }
 
 function renderStatus(data) {
@@ -297,6 +307,70 @@ function renderWatcher(data) {
   else hideError(error)
 }
 
+function renderUpdate() {
+  const info = ui.update
+  const version = byId('app-version')
+  const status = byId('app-status')
+  const button = byId('update-button')
+  const detail = byId('update-detail')
+  const manual = byId('update-manual')
+
+  if (!info) {
+    version.textContent = 'Version …'
+    status.textContent = ui.updateChecked ? 'could not check' : 'Checking for updates…'
+    button.hidden = true
+    detail.hidden = true
+    return
+  }
+
+  version.textContent = `Version ${info.currentVersion}`
+  manual.hidden = info.canUpdate
+
+  if (ui.updating) {
+    status.textContent = 'updating…'
+    button.hidden = true
+    detail.hidden = false
+    detail.textContent = 'Zermelo Alert is restarting. The dashboard reopens when it is ready.'
+    return
+  }
+
+  if (info.updateAvailable) {
+    status.textContent = 'update available'
+    button.hidden = !info.canUpdate
+    detail.hidden = !info.canUpdate
+    detail.textContent = info.canUpdate
+      ? 'This installs the latest version from GitHub. Your Zermelo link, settings and warning history are kept. The dashboard closes while the app restarts.'
+      : ''
+  } else {
+    status.textContent = 'up to date'
+    button.hidden = true
+    detail.hidden = false
+    detail.textContent = info.latestCommitShort
+      ? `You have the latest version (${info.latestCommitShort}).`
+      : 'You have the latest version.'
+  }
+}
+
+async function loadUpdate() {
+  const errorBox = byId('update-error')
+  hideError(errorBox)
+  ui.updateChecked = false
+  byId('update-check-button').disabled = true
+  try {
+    ui.update = await api('/api/update')
+    ui.updateChecked = true
+    renderUpdate()
+  } catch (error) {
+    ui.update = null
+    ui.updateChecked = true
+    renderUpdate()
+    byId('update-manual').hidden = false
+    showError(errorBox, error.message)
+  } finally {
+    byId('update-check-button').disabled = false
+  }
+}
+
 function lessonRow(lesson, nowSeconds) {
   const cancelled = lesson.cancelled === true
   const past = lesson.start < nowSeconds
@@ -428,8 +502,20 @@ async function load({ quiet = true } = {}) {
   if (ui.stopped) return
   try {
     ui.data = await api('/api/state')
+    if (ui.updating) {
+      ui.updating = false
+      ui.update = null
+      ui.updateChecked = false
+      loadUpdate()
+    }
     render()
   } catch (error) {
+    if (ui.updating) {
+      const pill = byId('status-pill')
+      pill.className = 'pill warn'
+      pill.textContent = 'Updating…'
+      return
+    }
     if (!quiet) showToast(error.message, 'danger')
     const pill = byId('status-pill')
     pill.className = 'pill danger'
@@ -596,6 +682,33 @@ function wireEvents() {
     })
   })
 
+  byId('update-check-button').addEventListener('click', () => {
+    if (!ui.updating) loadUpdate()
+  })
+
+  byId('update-button').addEventListener('click', async () => {
+    if (
+      !window.confirm(
+        'Update Zermelo Alert now? The app restarts and the dashboard closes for a moment. Your Zermelo link, settings and warning history are kept.',
+      )
+    ) {
+      return
+    }
+
+    const errorBox = byId('update-error')
+    hideError(errorBox)
+    await withBusy(byId('update-button'), 'Starting…', async () => {
+      try {
+        await api('/api/update', { method: 'POST', body: { confirm: true } })
+        ui.updating = true
+        renderUpdate()
+        showToast('Updating Zermelo Alert. The dashboard reopens when the app is ready.')
+      } catch (error) {
+        showError(errorBox, error.message)
+      }
+    })
+  })
+
   byId('stop-button').addEventListener('click', async () => {
     if (!window.confirm('Stop Zermelo Alert? Warnings pause until you start it again.')) return
     try {
@@ -621,6 +734,7 @@ for (const seconds of POLL_OPTIONS) {
 
 wireEvents()
 load({ quiet: false })
+loadUpdate()
 setInterval(() => {
   if (document.visibilityState === 'visible') load()
 }, REFRESH_MS)

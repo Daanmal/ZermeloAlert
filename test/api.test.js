@@ -21,6 +21,21 @@ const zermelo = {
 const ntfy = { messages: [], fail: false }
 let stopRequests = 0
 
+const updates = {
+  status: {
+    ok: true,
+    currentVersion: '1.0.0',
+    latestCommit: 'a'.repeat(40),
+    latestCommitShort: 'aaaaaaa',
+    latestDate: null,
+    installedCommit: null,
+    updateAvailable: true,
+    canUpdate: true,
+    setupUrl: 'https://github.com/Daanmal/ZermeloAlert/blob/main/ZermeloAlert-Setup.bat',
+  },
+  started: [],
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(body))
@@ -93,10 +108,10 @@ describe('Zermelo Alert app', () => {
   let base
   let appServer
 
-  const request = async (pathname, { method = 'GET', body } = {}) => {
+  const request = async (pathname, { method = 'GET', body, headers } = {}) => {
     const response = await fetch(`${base}${pathname}`, {
       method,
-      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     let json = null
@@ -162,6 +177,14 @@ describe('Zermelo Alert app', () => {
       ntfyBaseOverride: `http://127.0.0.1:${ntfyPort}`,
       pollMs: 60_000,
       logger: silentLogger,
+      updater: {
+        async check() {
+          return updates.status
+        },
+        async start(payload) {
+          updates.started.push(payload)
+        },
+      },
       onStop: () => {
         stopRequests += 1
       },
@@ -583,6 +606,54 @@ describe('Zermelo Alert app', () => {
     assert.deepEqual(result.json.state.alerts, [])
     assert.equal(result.json.state.lastCheckAt, null)
     assert.equal(result.json.state.stats.warningsSent, 0, 'the counter belongs to the current link')
+  })
+
+  it('reports and starts an app update from the dashboard', async () => {
+    updates.status = { ...updates.status, updateAvailable: true, canUpdate: true }
+    updates.started.length = 0
+
+    const status = await request('/api/update')
+    assert.equal(status.status, 200)
+    assert.equal(status.json.updateAvailable, true)
+    assert.equal(status.json.canUpdate, true)
+
+    const refused = await request('/api/update', {
+      method: 'POST',
+      body: { confirm: true },
+      headers: { origin: 'http://evil.example' },
+    })
+    assert.equal(refused.status, 403)
+    assert.equal(updates.started.length, 0, 'another site must not start an update')
+
+    const unconfirmed = await request('/api/update', { method: 'POST', body: {} })
+    assert.equal(unconfirmed.status, 400)
+    assert.match(unconfirmed.json.error, /Confirm/)
+
+    const before = stopRequests
+    const started = await request('/api/update', {
+      method: 'POST',
+      body: { confirm: true },
+      headers: { origin: base },
+    })
+    assert.equal(started.status, 200)
+    assert.equal(updates.started.length, 1)
+    assert.equal(updates.started[0].commit, updates.status.latestCommit)
+    assert.equal(updates.started[0].port, appServer.address().port)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(stopRequests, before + 1, 'the app stops so the setup can replace it')
+  })
+
+  it('does not update when there is nothing newer', async () => {
+    updates.status = { ...updates.status, updateAvailable: false, canUpdate: true }
+    updates.started.length = 0
+    const before = stopRequests
+
+    const result = await request('/api/update', { method: 'POST', body: { confirm: true } })
+
+    assert.equal(result.status, 400)
+    assert.match(result.json.error, /up to date/)
+    assert.equal(updates.started.length, 0)
+    assert.equal(stopRequests, before)
   })
 
   it('stops the app from the dashboard', async () => {

@@ -48,6 +48,17 @@ describe('Windows setup script', () => {
     assert.match(setup, /cd \/d "%INSTALL_DIR%"/)
   })
 
+  it('remembers the installed commit for the dashboard update check', () => {
+    assert.match(setup, /api\.github\.com\/repos\/Daanmal\/ZermeloAlert\/commits\/main/)
+    assert.match(setup, /data\\update\.json/)
+    assert.match(setup, /-Encoding ascii/)
+  })
+
+  it('can restart the app hidden for the dashboard updater', () => {
+    assert.match(setup, /"%~1"=="\/hidden"/i)
+    assert.match(setup, /Start Zermelo Alert\.vbs/)
+  })
+
   it('does not overwrite a running copy', () => {
     assert.match(setup, /\/api\/health/)
     assert.match(setup, /if "%ERRORLEVEL%"=="10" goto app_running/)

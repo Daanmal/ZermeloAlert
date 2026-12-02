@@ -200,6 +200,33 @@
           </div>
           <p class="error" id="watch-error" role="alert" hidden></p>
         </section>
+
+        <section class="card" aria-labelledby="app-title">
+          <div class="card-head">
+            <h2 id="app-title">App</h2>
+          </div>
+
+          <p class="meta">
+            <span id="app-version">Version …</span> · <span id="app-status">Checking for updates…</span>
+          </p>
+
+          <div class="actions">
+            <button class="btn" type="button" id="update-check-button">Check for update</button>
+            <button class="btn primary" type="button" id="update-button" hidden>Update app</button>
+          </div>
+
+          <p class="hint" id="update-detail" hidden></p>
+          <p class="hint" id="update-manual" hidden>
+            Automatic updates are available in the installed Windows app.
+            <a
+              href="https://github.com/Daanmal/ZermeloAlert/blob/main/ZermeloAlert-Setup.bat"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Download the setup script</a
+            >.
+          </p>
+          <p class="error" id="update-error" role="alert" hidden></p>
+        </section>
       </div>
 
       <div class="column main">
