@@ -24,8 +24,8 @@ All of this is free. You do not need an account for Node.js or ntfy, and you do 
 
 | What | Where to get it | What it is for |
 | --- | --- | --- |
-| **Node.js** | [nodejs.org → LTS](https://nodejs.org/en/download) | The engine that runs Zermelo Alert. The Windows installer includes it; install it yourself for the ZIP install and on Mac/Linux. |
-| **Zermelo Alert** | [Windows installer](https://github.com/Daanmal/ZermeloAlert/releases/latest) or [Download the ZIP](https://github.com/Daanmal/ZermeloAlert/archive/refs/heads/main.zip) | The app itself. The Windows installer sets everything up in one step. |
+| **Node.js** | [nodejs.org → LTS](https://nodejs.org/en/download) | The engine that runs Zermelo Alert. Install the LTS version first (Step 1). |
+| **Zermelo Alert** | [Windows setup script](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat) or [Download the ZIP](https://github.com/Daanmal/ZermeloAlert/archive/refs/heads/main.zip) | The app itself. The setup script downloads and installs it for you on Windows. |
 | **ntfy** | [ntfy.sh/app](https://ntfy.sh/app) | Sends the notifications to your phone |
 | **A Zermelo link code** | Your school's Zermelo portal (Step 6) | Lets the app read your timetable |
 
@@ -39,8 +39,6 @@ You also need:
 If the GitHub download link asks you to sign in, use the GitHub account that was given access to the project — or ask whoever shared the app with you for the ZIP file.
 
 ## Step 1 — Install Node.js
-
-> **Using the Windows installer?** Skip this step. The installer from Releases includes Node.js. The instructions below are for the ZIP install, Mac and Linux.
 
 **Node.js** is a free program that runs apps written in JavaScript. Zermelo Alert is written in JavaScript, so it needs Node.js to run. **npm** is a helper that is installed together with Node.js; it downloads the libraries the app needs. You will not have to write any code.
 
@@ -58,7 +56,7 @@ The app needs Node.js 20.11 or newer. The current LTS version is newer than that
 
 ## Step 2 — Download Zermelo Alert
 
-**Windows:** the easiest way is the [installer from Releases](https://github.com/Daanmal/ZermeloAlert/releases/latest). It includes Node.js, installs the app for your user and starts it; you can skip the ZIP steps below. Use the ZIP for Mac/Linux or if you prefer a manual install.
+**Windows:** download **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)** and follow Step 4. It downloads and installs the app for you, so you can skip the ZIP steps below. Use the ZIP for Mac/Linux or if you prefer a manual install.
 
 1. Open <https://github.com/Daanmal/ZermeloAlert>.
 2. Click the green **Code** button and choose **Download ZIP**.
@@ -72,7 +70,7 @@ If you already received the app folder from someone else, you can skip this step
 
 ## Step 3 — Open the app folder
 
-**Windows installer users:** skip this step; the installer creates the shortcuts for you.
+**Windows setup script users:** skip this step; the script installs the app for you.
 
 You do not need a terminal to install the app on Windows or Mac: you start the installer from File Explorer or Finder. On Linux you run it in a terminal.
 
@@ -97,27 +95,19 @@ The first command should print `v20.11.0` or a newer version, and the second a v
 
 The installer does the work: it checks Node.js, downloads the libraries the app needs (once), starts Zermelo Alert and opens the dashboard in your browser.
 
-### Windows installer (recommended)
+### Windows setup script (recommended)
 
-1. Download **ZermeloAlert-Setup.exe** from [Releases](https://github.com/Daanmal/ZermeloAlert/releases/latest).
-2. Run it. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**.
-3. Choose whether you want a **Desktop shortcut**, then click **Install**.
-4. Leave **Launch Zermelo Alert** ticked and click **Finish**. A setup window installs the app libraries, starts the app and opens the dashboard.
+1. Download **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)**. If your browser shows the script instead of saving it, right-click the page and choose **Save as**, or open [ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/blob/main/ZermeloAlert-Setup.bat) and click **Download raw file**.
+2. Double-click the downloaded file. If Windows shows **Windows protected your PC**, choose **More info**, then **Run anyway**.
+3. A window shows what the script is doing. It downloads the latest app, installs it for your user in `%LOCALAPPDATA%\Programs\ZermeloAlert`, runs the app's installer and opens the dashboard.
+4. If the app installer asks **Create the shortcut? [Y/n]**, press **Enter** to put **Zermelo Alert** on your Desktop.
 5. Next time, use the **Zermelo Alert** shortcut. It runs in the background, without a command window. Stop it with **Stop app** in the dashboard's Watcher card. Opening the shortcut while Zermelo Alert is already running reopens the dashboard instead of starting a second copy.
 
-The installer includes Node.js, so you do not need Step 1 when you use it. The first setup still needs an internet connection to download the app libraries.
-
-### Windows setup script (no .exe needed)
-
-If the release has no `.exe`, or Windows will not run it, download **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)** and double-click it. It downloads the latest app, installs it for your user in `%LOCALAPPDATA%\Programs\ZermeloAlert`, keeps an existing `data` folder and `node_modules`, and runs the app's installer.
-
-**Node.js must already be installed** (Step 1); unlike the `.exe`, this script does not include it. If Zermelo Alert is already running, stop it with **Stop app** first, then run the script. Windows may show **Windows protected your PC** because the file came from the internet: choose **More info**, then **Run anyway**.
-
-Running the script again updates the app without losing your Zermelo link, settings or warning history.
+The script needs Node.js 20.11 or newer, so complete Step 1 first. The first setup also needs an internet connection to download the app libraries. If Zermelo Alert is already running, stop it with **Stop app** before you run the script. Running the script again updates the app without losing your Zermelo link, settings or warning history.
 
 ### Windows (ZIP or manual install)
 
-If you downloaded the ZIP instead of the installer, follow these steps.
+If you downloaded the ZIP instead of using the setup script, follow these steps.
 
 1. In the app folder, double-click **Install Zermelo Alert.bat**.
 2. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**. Windows asks because the file came from the internet.
@@ -250,7 +240,7 @@ For warnings throughout the day, run the app on something that stays on: an old 
 | Mac will not open the installer, or opens it in a text editor | Control-click the file → **Open** → **Open**. If that does not work, open **Terminal** in the app folder and run `bash "Install Zermelo Alert.command"`. |
 | The installer says Node.js is missing or too old | Install the **LTS** version from <https://nodejs.org/en/download>, then run the installer again. On Windows and Mac the installer opens that page for you; on Linux it prints the address. |
 | The installer says the app files are missing | The ZIP was not extracted, or only the installer file was downloaded. Download the whole ZIP, extract it, and run the installer from the extracted folder — not from inside the ZIP preview. |
-| `node --version` and `npm --version` work, but the installer says Node.js or npm is missing | The Windows launcher checks the PATH of the window it runs in, then the usual install folders (`C:\Program Files\nodejs`, `%LOCALAPPDATA%\Programs\nodejs`, Volta and Scoop), so a normal Node.js install is found even when Explorer has an old PATH. If it still fails, restart Windows so the installer gets the new PATH, or reinstall the LTS version with **Add to PATH** selected. Node.js installed only inside WSL or another Linux environment is not visible to the Windows installer. The installer also tries the npm bundled with Node.js when the `npm` command itself cannot start. |
+| `node --version` and `npm --version` work, but the installer says Node.js or npm is missing | The Windows launcher checks the PATH of the window it runs in, then the usual install folders (`C:\Program Files\nodejs`, `%LOCALAPPDATA%\Programs\nodejs`, Volta and Scoop), so a normal Node.js install is found even when Explorer has an old PATH. If it still fails, restart Windows so the installer gets the new PATH, or reinstall the LTS version with **Add to PATH** selected. Node.js installed only inside WSL or another Linux environment is not visible to Windows. The launcher also tries the npm bundled with Node.js when the `npm` command itself cannot start. |
 | PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled` | Only the manual commands are affected. Use **Command Prompt** instead: click the folder's address bar, type `cmd`, and press Enter. The installer is a `.bat` file, so it does not have this problem. |
 | `npm install` stops with `EACCES` or “permission denied”, or the installer says it cannot save files | The app folder is read-only or in a protected place. Move it to **Documents** or the **Desktop** and try again. Do not use `sudo`. |
 | `npm install` or the installer cannot reach the network | Check your internet connection and try again. School or company Wi-Fi may block npm; try another network. |
@@ -278,6 +268,8 @@ For warnings throughout the day, run the app on something that stays on: an old 
 - To back up your link and settings, stop the app (**Stop app** on Windows, **Ctrl + C** on Mac/Linux) and copy `data/state.json` somewhere safe.
 
 ## Updating the app
+
+If you installed with the **Zermelo Alert** setup script, download and run it again. It replaces the app files and keeps your `data` folder. The steps below are for the ZIP install.
 
 1. Stop the app with **Stop app** in the dashboard on Windows, or **Ctrl + C** in the Terminal window on Mac and Linux.
 2. Copy the `data` folder somewhere safe. It contains your Zermelo link and settings.
@@ -363,9 +355,7 @@ If five or more lessons vanish in one check, the removals are held for one confi
 
 `Install Zermelo Alert.bat` (Windows), `Install Zermelo Alert.command` (macOS) and `install.sh` (Linux) all start `installer/install.mjs`. It checks Node.js, checks npm when it needs to install the libraries, runs `npm install` when the libraries are missing or were installed from an older lockfile, starts `server/index.js`, waits for `/api/health` to answer, and opens the dashboard in the default browser. It uses npm from PATH and falls back to the npm bundled with the running Node.js when that command cannot start. On Windows the launcher looks for Node.js on PATH first and then in the usual install folders, so a stale Explorer PATH does not block startup. Running it again detects the running instance and only opens the browser. `PORT` and `HOST` work as they do with `npm start`.
 
-The Windows release installer is built by `.github/workflows/release.yml` from `installer/windows/ZermeloAlert.iss`. It is a per-user Inno Setup package that bundles the current Node.js LTS and the app, installs under `%LOCALAPPDATA%\Programs\ZermeloAlert`, creates the Start Menu and optional Desktop shortcuts, and runs the app's installer after setup. The first launch still downloads the npm libraries.
-
-`ZermeloAlert-Setup.bat` is the one-file fallback attached to the release. It downloads the app ZIP from `main`, extracts it to a temporary folder, copies the files to `%LOCALAPPDATA%\Programs\ZermeloAlert` (keeping `data` and `node_modules`), and runs `Install Zermelo Alert.bat`. It does not include Node.js, and it refuses to overwrite a copy that is still running.
+`ZermeloAlert-Setup.bat` is the one-file Windows setup script attached to the release. It downloads the app ZIP from `main`, extracts it to a temporary folder, copies the files to `%LOCALAPPDATA%\Programs\ZermeloAlert` (keeping `data` and `node_modules`), and runs `Install Zermelo Alert.bat`. It does not include Node.js, and it refuses to overwrite a copy that is still running.
 
 On Windows it also offers a shortcut on the Desktop. The shortcut points at `Start Zermelo Alert.vbs`, a tiny hidden launcher: starting it checks the libraries, starts the app and opens the dashboard without a console window. A background start writes its output to `data/launcher.log`, and the launcher opens that file in Notepad when the start fails. `Install Zermelo Alert.bat` starts the same hidden launcher once the libraries are installed, so double-clicking it after setup also leaves no window open. The link is created through Windows PowerShell and the Windows scripting host; `public/icon.ico` is its icon, rendered from `public/favicon.svg`. A shortcut that starts another folder, for example an older download, is offered for replacement. When the automated step fails, or the user says no, the installer continues without a shortcut.
 
@@ -444,15 +434,15 @@ Do not forward the port straight to the internet.
 - Turning a warning type off also drops any undelivered warning of that type; it is not replayed later.
 - The app is tested against the documented Zermelo v3 API with a mock portal. If your school's portal answers differently, the dashboard shows Zermelo's own error message; request shapes live in `server/zermelo.js`.
 
-## Building the Windows installer
+## Publishing the Windows setup script
 
-The installer is built on GitHub, not stored in the repository. Push a version tag:
+The setup script is stored in the repository and attached to a GitHub release by the workflow. Push a version tag:
 
 ```text
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-`.github/workflows/release.yml` runs the tests, downloads the current Node.js LTS, compiles `installer/windows/ZermeloAlert.iss` with Inno Setup, and attaches `ZermeloAlert-Setup.exe` and `ZermeloAlert-Setup.bat` to the GitHub release. The installer is per-user, includes Node.js, and creates the shortcuts. The first launch downloads the app's npm libraries.
+`.github/workflows/release.yml` runs the tests and attaches `ZermeloAlert-Setup.bat` to the GitHub release. The script installs the app per user; it does not include Node.js, so users need Node.js 20.11 or newer. The first launch downloads the app's npm libraries.
 
-You can also create the tag and release from the GitHub website: **Releases** → **Draft a new release** → choose a new tag such as `v1.0.0` → **Publish release**. The workflow runs on the tag and adds the installer to that release.
+You can also create the tag and release from the GitHub website: **Releases** → **Draft a new release** → choose a new tag such as `v1.0.0` → **Publish release**. The workflow runs on the tag and adds the setup script to that release.
