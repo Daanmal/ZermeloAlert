@@ -11,10 +11,8 @@ on:
 permissions:
   contents: write
 
-# Let a running build finish instead of cancelling it midway.
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+# No concurrency group: a runner stuck on the network must not hold up the next
+# push. The tag and release checks keep two runs from publishing the same version.
 
 jobs:
   resolve:
@@ -63,7 +61,7 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > /dev/null 2>&1; then
+          if timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > /dev/null 2>&1; then
             echo "${TAG} is already published; nothing to build."
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -73,7 +71,7 @@ jobs:
           # not start another workflow run. A manual run reuses the same path, and a
           # tag that already exists is built from that tag.
           if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null 2>&1; then
-            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            timeout 90 gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
               --field ref="refs/tags/${TAG}" --field sha="${GITHUB_SHA}" > /dev/null
             echo "Created ${TAG} at ${GITHUB_SHA}."
           fi
@@ -90,12 +88,11 @@ jobs:
           log="$RUNNER_TEMP/refresh-notes.log"
           trap 'status=$?; if [ "$status" -ne 0 ]; then while IFS= read -r line; do echo "::error::${line}"; done < "$log"; fi; exit "$status"' EXIT
           exec 2>"$log"
-          set -x
           notes=".github/release-notes/${TAG}.md"
           if [ ! -f "$notes" ]; then
             exit 0
           fi
-          current=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.body // ""')
+          current=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.body // ""')
           desired=$(cat "$notes")
           if [ "${current#"$desired"}" != "$current" ]; then
             echo "The ${TAG} release already begins with these notes."
@@ -106,7 +103,7 @@ jobs:
           with open(sys.argv[1], encoding='utf-8') as handle:
               print(json.dumps({'body': handle.read()}))
           PY
-          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+          timeout 90 gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
             --input "$RUNNER_TEMP/release-notes.json" > /dev/null
           echo "Updated the ${TAG} release notes."
 
