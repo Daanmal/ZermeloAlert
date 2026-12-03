@@ -92,7 +92,9 @@ jobs:
           if [ ! -f "$notes" ]; then
             exit 0
           fi
-          current=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.body // ""')
+          # The tag endpoint only reads a release; updating one needs its id.
+          release_id=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id')
+          current=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" --jq '.body // ""')
           desired=$(cat "$notes")
           if [ "${current#"$desired"}" != "$current" ]; then
             echo "The ${TAG} release already begins with these notes."
@@ -103,7 +105,7 @@ jobs:
           with open(sys.argv[1], encoding='utf-8') as handle:
               print(json.dumps({'body': handle.read()}))
           PY
-          timeout 90 gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+          timeout 90 gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
             --input "$RUNNER_TEMP/release-notes.json" > /dev/null
           echo "Updated the ${TAG} release notes."
 
