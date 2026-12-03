@@ -25,6 +25,17 @@ describe('Windows release installer', () => {
     assert.match(workflow, /needs: \[resolve, test\]/)
     assert.match(workflow, /if: needs\.resolve\.outputs\.release == 'true'/)
     assert.match(workflow, /Only a run on main publishes a release/)
+    assert.match(workflow, /group: release-\$\{\{ github\.ref \}\}/)
+    assert.match(workflow, /timeout-minutes: 60/)
+  })
+
+  it('only treats a missing release as unpublished', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /\*"HTTP 404"\*/)
+    assert.match(workflow, /could not be checked; nothing was published/)
+    assert.match(workflow, /timeout 60 git ls-remote/)
+    assert.match(workflow, /Reading the tags failed with exit/)
+    assert.match(workflow, /\[ "\$status" -ne 2 \]/)
   })
 
   it('does not rebuild a version that already has a release', () => {
@@ -40,6 +51,8 @@ describe('Windows release installer', () => {
     assert.match(workflow, /release already begins with these notes/)
     assert.match(workflow, /--method PATCH "repos\/\$\{GITHUB_REPOSITORY\}\/releases\/\$\{release_id\}"/)
     assert.doesNotMatch(workflow, /--method PATCH "repos\/\$\{GITHUB_REPOSITORY\}\/releases\/tags\//)
+    assert.match(workflow, /jq -Rs '\{body: \.\}'/)
+    assert.match(workflow, /release == 'false' && github\.ref == 'refs\/heads\/main'/)
     const notes = read('.github/release-notes/v2.0.0.md')
     assert.match(notes, /2\.0\.0/)
     assert.match(notes, /Update app/)

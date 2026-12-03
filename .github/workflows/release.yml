@@ -11,13 +11,18 @@ on:
 permissions:
   contents: write
 
-# No concurrency group: a runner stuck on the network must not hold up the next
-# push. The tag and release checks keep two runs from publishing the same version.
+# One release run at a time, so two pushes cannot race for the same tag. Every
+# network call below is bounded, and each job has a timeout, so a stuck run fails
+# instead of holding this group.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   resolve:
     name: Resolve the release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
@@ -61,16 +66,32 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > /dev/null 2>&1; then
+          # A failed request must not look like "no release yet": publishing again would
+          # replace the name, body and assets of a release that already exists.
+          if response=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>&1); then
             echo "${TAG} is already published; nothing to build."
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          case "$response" in
+            *"HTTP 404"*) echo "${TAG} has no release yet." ;;
+            *)
+              echo "$response" >&2
+              echo "${TAG} could not be checked; nothing was published." >&2
+              exit 1 ;;
+          esac
           # A version bump on main publishes the release: point the tag at the pushed
           # commit and build in this run, because a tag created with GITHUB_TOKEN does
           # not start another workflow run. A manual run reuses the same path, and a
           # tag that already exists is built from that tag.
-          if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null 2>&1; then
+          if timeout 60 git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null 2>&1; then
+            echo "${TAG} already exists; building that tag."
+          else
+            status=$?
+            if [ "$status" -ne 2 ]; then
+              echo "Reading the tags failed with exit ${status}; nothing was published." >&2
+              exit 1
+            fi
             timeout 90 gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
               --field ref="refs/tags/${TAG}" --field sha="${GITHUB_SHA}" > /dev/null
             echo "Created ${TAG} at ${GITHUB_SHA}."
@@ -78,7 +99,7 @@ jobs:
           echo "release=true" >> "$GITHUB_OUTPUT"
 
       - name: Refresh the published release notes
-        if: steps.publish.outputs.release == 'false'
+        if: steps.publish.outputs.release == 'false' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,11 +121,7 @@ jobs:
             echo "The ${TAG} release already begins with these notes."
             exit 0
           fi
-          python3 - "$notes" > "$RUNNER_TEMP/release-notes.json" <<'PY'
-          import json, sys
-          with open(sys.argv[1], encoding='utf-8') as handle:
-              print(json.dumps({'body': handle.read()}))
-          PY
+          jq -Rs '{body: .}' "$notes" > "$RUNNER_TEMP/release-notes.json"
           timeout 90 gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
             --input "$RUNNER_TEMP/release-notes.json" > /dev/null
           echo "Updated the ${TAG} release notes."
@@ -114,6 +131,8 @@ jobs:
     needs: resolve
     if: needs.resolve.outputs.release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,6 +149,8 @@ jobs:
     needs: [resolve, test]
     if: needs.resolve.outputs.release == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
