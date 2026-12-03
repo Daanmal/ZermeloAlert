@@ -65,18 +65,12 @@ jobs:
           fi
           # A version bump on main publishes the release: point the tag at the pushed
           # commit and build in this run, because a tag created with GITHUB_TOKEN does
-          # not start another workflow run. A manual run reuses the same path.
-          existing=$(git ls-remote --tags origin | awk -v ref="refs/tags/${TAG}" '
-            $2 == ref { sha = $1 }
-            $2 == ref "^{}" { peeled = $1 }
-            END { print peeled ? peeled : sha }')
-          if [ -z "$existing" ]; then
+          # not start another workflow run. A manual run reuses the same path, and a
+          # tag that already exists is built from that tag.
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null 2>&1; then
             gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
               --field ref="refs/tags/${TAG}" --field sha="${GITHUB_SHA}" > /dev/null
             echo "Created ${TAG} at ${GITHUB_SHA}."
-          elif [ "$existing" != "$GITHUB_SHA" ]; then
-            echo "Tag ${TAG} points at ${existing}, not at ${GITHUB_SHA}. Push ${TAG} to publish that commit." >&2
-            exit 1
           fi
           echo "release=true" >> "$GITHUB_OUTPUT"
 
@@ -87,6 +81,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
       - uses: actions/setup-node@v4
         with:
           node-version: 'lts/*'
@@ -101,6 +97,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build the release tag, so a manual re-run publishes that tag's code.
+          ref: ${{ needs.resolve.outputs.tag }}
 
       - name: Prepare the tag-pinned setup scripts
         shell: pwsh

@@ -20,6 +20,7 @@ describe('Windows release installer', () => {
     assert.match(workflow, /releases\/tags\/\$\{TAG\}/)
     assert.match(workflow, /needs\.resolve\.outputs\.release == 'true'/)
     assert.match(workflow, /tag_name: \$\{\{ needs\.resolve\.outputs\.tag \}\}/)
+    assert.match(workflow, /ref: \$\{\{ needs\.resolve\.outputs\.tag \}\}/)
   })
 
   it('does not rebuild a version that already has a release', () => {
