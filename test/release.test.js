@@ -38,6 +38,20 @@ describe('Windows release installer', () => {
     assert.match(workflow, /\[ "\$status" -ne 2 \]/)
   })
 
+  it('rebuilds a release that is missing one of its assets', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /\["ZermeloAlert-Setup\.exe", "ZermeloAlert-Setup\.bat", "ZermeloAlertWin\.bat"\]/)
+    assert.match(workflow, /- \[\.assets\[\]\.name\]/)
+    assert.match(workflow, /is published without \$\{missing\}; rebuilding it/)
+  })
+
+  it('survives a tag that another run created first', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /\*"HTTP 422"\*/)
+    assert.match(workflow, /was created by another run; building that tag/)
+    assert.match(workflow, /Could not create \$\{TAG\}; nothing was published/)
+  })
+
   it('does not rebuild a version that already has a release', () => {
     const workflow = read('.github/workflows/release.yml')
     assert.match(workflow, /is already published; nothing to build/)

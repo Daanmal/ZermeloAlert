@@ -65,19 +65,27 @@ jobs:
             exit 0
           fi
           # A failed request must not look like "no release yet": publishing again would
-          # replace the name, body and assets of a release that already exists.
+          # replace the name, body and assets of a release that already exists. A release
+          # that is missing an asset is rebuilt, so a half-finished publish heals itself.
           if response=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>&1); then
-            echo "${TAG} is already published; nothing to build."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            missing=$(printf '%s' "$response" | jq -r '
+              ["ZermeloAlert-Setup.exe", "ZermeloAlert-Setup.bat", "ZermeloAlertWin.bat"] - [.assets[].name]
+              | join(", ")')
+            if [ -z "$missing" ]; then
+              echo "${TAG} is already published; nothing to build."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "${TAG} is published without ${missing}; rebuilding it."
+          else
+            case "$response" in
+              *"HTTP 404"*) echo "${TAG} has no release yet." ;;
+              *)
+                echo "$response" >&2
+                echo "${TAG} could not be checked; nothing was published." >&2
+                exit 1 ;;
+            esac
           fi
-          case "$response" in
-            *"HTTP 404"*) echo "${TAG} has no release yet." ;;
-            *)
-              echo "$response" >&2
-              echo "${TAG} could not be checked; nothing was published." >&2
-              exit 1 ;;
-          esac
           # A version bump on main publishes the release: point the tag at the pushed
           # commit and build in this run, because a tag created with GITHUB_TOKEN does
           # not start another workflow run. A manual run reuses the same path, and a
@@ -90,9 +98,18 @@ jobs:
               echo "Reading the tags failed with exit ${status}; nothing was published." >&2
               exit 1
             fi
-            timeout 90 gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-              --field ref="refs/tags/${TAG}" --field sha="${GITHUB_SHA}" > /dev/null
-            echo "Created ${TAG} at ${GITHUB_SHA}."
+            if ! created=$(timeout 90 gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+                --field ref="refs/tags/${TAG}" --field sha="${GITHUB_SHA}" 2>&1); then
+              case "$created" in
+                *"HTTP 422"*) echo "${TAG} was created by another run; building that tag." ;;
+                *)
+                  echo "$created" >&2
+                  echo "Could not create ${TAG}; nothing was published." >&2
+                  exit 1 ;;
+              esac
+            else
+              echo "Created ${TAG} at ${GITHUB_SHA}."
+            fi
           fi
           echo "release=true" >> "$GITHUB_OUTPUT"
 
