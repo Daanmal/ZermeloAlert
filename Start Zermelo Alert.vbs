@@ -4,10 +4,17 @@
 ' start can still be investigated.
 Option Explicit
 
-Dim shell, folder, port, host, url, http, healthy
+Dim shell, folder, port, host, url, http, healthy, background, extra, index
 Set shell = CreateObject("WScript.Shell")
 folder = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
 shell.CurrentDirectory = folder
+
+' Start-at-login passes /background: start the app hidden and do not open a
+' browser every time the user signs in.
+background = False
+For index = 0 To WScript.Arguments.Count - 1
+  If LCase(WScript.Arguments(index)) = "/background" Then background = True
+Next
 
 port = Trim(shell.Environment("PROCESS")("PORT"))
 If port = "" Then port = "3000"
@@ -33,6 +40,7 @@ Err.Clear
 On Error GoTo 0
 
 If healthy Then
+  If background Then WScript.Quit
   On Error Resume Next
   shell.Run url, 1, False
   If Err.Number = 0 Then WScript.Quit
@@ -40,4 +48,6 @@ If healthy Then
   On Error GoTo 0
 End If
 
-shell.Run Chr(34) & folder & "\Install Zermelo Alert.bat" & Chr(34) & " --hidden", 0, False
+extra = " --hidden"
+If background Then extra = extra & " --background"
+shell.Run Chr(34) & folder & "\Install Zermelo Alert.bat" & Chr(34) & extra, 0, False

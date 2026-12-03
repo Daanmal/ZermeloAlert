@@ -20,7 +20,7 @@ if defined ZERMELO_ALERT_LOG goto run
 if not exist "data" mkdir "data"
 set "ZERMELO_ALERT_LOG=1"
 echo [%date% %time%] Starting Zermelo Alert >"data\launcher.log"
-call "%~f0" --hidden >>"data\launcher.log" 2>&1
+call "%~f0" %* >>"data\launcher.log" 2>&1
 exit /b
 
 :run

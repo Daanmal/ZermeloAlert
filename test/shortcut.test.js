@@ -124,6 +124,9 @@ describe('Windows background launcher', () => {
     assert.match(vbs, /url & "\/api\/health"/)
     assert.match(vbs, /shell\.Run url, 1, False/)
     assert.match(vbs, /WScript\.Quit/)
+    assert.match(vbs, /LCase\(WScript\.Arguments\(index\)\) = "\/background"/)
+    assert.match(vbs, /If background Then WScript\.Quit/)
+    assert.match(vbs, /extra = extra & " --background"/)
   })
 
   it('relaunches itself hidden once the libraries are installed', () => {
@@ -132,7 +135,7 @@ describe('Windows background launcher', () => {
     assert.match(bat, /--hidden/)
     assert.match(bat, /ZERMELO_ALERT_LOG/)
     assert.match(bat, /Starting Zermelo Alert >"data\\launcher\.log"/)
-    assert.match(bat, /call "%~f0" --hidden >>"data\\launcher\.log" 2>&1/)
+    assert.match(bat, /call "%~f0" %\* >>"data\\launcher\.log" 2>&1/)
     assert.match(bat, /if not defined HIDDEN pause/)
   })
 

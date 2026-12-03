@@ -74,13 +74,6 @@ if errorlevel 8 goto copy_failed
 
 if not exist "%INSTALL_DIR%\Install Zermelo Alert.bat" goto copy_failed
 
-rem Remember which commit was installed, so the dashboard's update check knows
-rem whether this copy is up to date. A failure here is harmless.
-if not exist "%INSTALL_DIR%\data" mkdir "%INSTALL_DIR%\data" >nul 2>&1
-set "ZA_COMMIT_URL=https://api.github.com/repos/Daanmal/ZermeloAlert/commits/main"
-set "ZA_UPDATE_FILE=%INSTALL_DIR%\data\update.json"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $c = Invoke-RestMethod -Uri $env:ZA_COMMIT_URL -Headers @{ 'User-Agent' = 'ZermeloAlert-Setup' } -TimeoutSec 10; if ($c.sha) { $json = @{ commit = $c.sha; requestedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress; Set-Content -LiteralPath $env:ZA_UPDATE_FILE -Value $json -Encoding ascii } } catch { }"
-
 rd /s /q "%TEMP_ROOT%" >nul 2>&1
 
 rem The dashboard updater passes /hidden so the app comes back in the

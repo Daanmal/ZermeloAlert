@@ -73,6 +73,45 @@ function apiAppointment(overrides = {}) {
   }
 }
 
+function seedStore(store) {
+  Object.assign(store.get(), {
+    accounts: [
+      {
+        id: 'account-1',
+        label: 'Test',
+        connection: { accessToken: 'token', userCode: 'u1', portalUrl: 'https://school.zportal.nl' },
+        appointments: {},
+        lessons: [],
+        alerts: [],
+        stats: { warningsSent: 0 },
+        baselineAt: null,
+        lastCheckAt: null,
+        lastError: null,
+      },
+    ],
+    notifications: {
+      targets: [
+        {
+          id: 'phone',
+          label: 'Phone',
+          enabled: true,
+          server: 'https://ntfy.sh',
+          topic: 'test-topic',
+          events: { ...DEFAULT_EVENTS },
+          accounts: 'all',
+          priority: 4,
+          quietHours: { enabled: false, start: '22:00', end: '07:00' },
+          language: 'en',
+          template: 'detailed',
+        },
+      ],
+    },
+    watcher: { includeStudyHours: true },
+    digest: { enabled: false, time: '07:30', lastSentDate: null, lastError: null, lastAttemptAt: null },
+  })
+  store.save()
+}
+
 function harness({
   appointments,
   liveschedule = [],
@@ -83,22 +122,64 @@ function harness({
     events: { ...DEFAULT_EVENTS },
   },
 }) {
-  const state = {
-    connection: {
-      accessToken: 'token',
-      userCode: 'u1',
-      portalUrl: 'https://school.zportal.nl',
-      school: 'school',
-      host: 'school.zportal.nl',
-    },
-    notifications,
+  const connection = {
+    accessToken: 'token',
+    userCode: 'u1',
+    portalUrl: 'https://school.zportal.nl',
+    school: 'school',
+    host: 'school.zportal.nl',
+  }
+  const target = {
+    id: 'phone',
+    label: 'Phone',
+    enabled: notifications.enabled === true,
+    server: notifications.baseUrl ?? 'https://ntfy.sh',
+    topic: notifications.topic ?? '',
+    events: { ...DEFAULT_EVENTS, ...(notifications.events ?? {}) },
+    accounts: 'all',
+    priority: 4,
+    quietHours: { enabled: false, start: '22:00', end: '07:00' },
+    language: 'en',
+    template: 'detailed',
+  }
+  const account = {
+    id: 'account-1',
+    label: '',
+    connection,
     appointments: {},
     lessons: [],
     alerts: [],
+    stats: { warningsSent: 0 },
     baselineAt: null,
     lastCheckAt: null,
     lastError: null,
   }
+  const state = {
+    version: 2,
+    accounts: [account],
+    notifications: { targets: [target] },
+    watcher: { includeStudyHours: true },
+    digest: { enabled: false, time: '07:30', lastSentDate: null, lastError: null, lastAttemptAt: null },
+  }
+
+  // The watcher tests were written against the v1 flat state. These aliases keep
+  // the assertions readable while the real objects live on the account.
+  Object.defineProperties(state, {
+    connection: { get: () => account.connection, set: (value) => { account.connection = value } },
+    appointments: { get: () => account.appointments, set: (value) => { account.appointments = value } },
+    lessons: { get: () => account.lessons, set: (value) => { account.lessons = value } },
+    alerts: { get: () => account.alerts, set: (value) => { account.alerts = value } },
+    stats: { get: () => account.stats, set: (value) => { account.stats = value } },
+    baselineAt: { get: () => account.baselineAt, set: (value) => { account.baselineAt = value } },
+    lastCheckAt: { get: () => account.lastCheckAt, set: (value) => { account.lastCheckAt = value } },
+    lastError: { get: () => account.lastError, set: (value) => { account.lastError = value } },
+  })
+  Object.defineProperties(state.notifications, {
+    enabled: { get: () => target.enabled, set: (value) => { target.enabled = value === true } },
+    topic: { get: () => target.topic, set: (value) => { target.topic = String(value ?? '') } },
+    baseUrl: { get: () => target.server, set: (value) => { target.server = String(value ?? '') } },
+    events: { get: () => target.events, set: (value) => { target.events = { ...value } } },
+  })
 
   const store = {
     get: () => state,
@@ -424,7 +505,13 @@ describe('planAlerts', () => {
 
   it('does not announce switched-off study hours that disappear', () => {
     const elective = lesson({ key: 'a', subject: 'Kunst', optional: true, cancelled: false })
-    const first = planAlerts({ lessons: [elective], previous: {}, baseline: true, nowSeconds: NOW })
+    const first = planAlerts({
+      lessons: [elective],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+      enabled: { ...DEFAULT_EVENTS, added: false },
+    })
     assert.equal(first.alerts.length, 0)
     assert.equal(first.next.a.snapshot.optional, true, 'the record remembers it is an elective hour')
 
@@ -438,7 +525,13 @@ describe('planAlerts', () => {
     assert.equal(removedElective.alerts.length, 0)
 
     const study = lesson({ key: 's', type: 'activity', subject: 'Zelfstudie', cancelled: false })
-    const studyFirst = planAlerts({ lessons: [study], previous: {}, baseline: true, nowSeconds: NOW })
+    const studyFirst = planAlerts({
+      lessons: [study],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+      enabled: { ...DEFAULT_EVENTS, added: false },
+    })
     const removedStudy = planAlerts({
       lessons: [],
       previous: studyFirst.next,
@@ -824,10 +917,7 @@ describe('Watcher', () => {
         })
 
       const store = new Store(file, { logger: { warn() {} } })
-      Object.assign(store.get(), {
-        connection: { accessToken: 'token', userCode: 'u1', portalUrl: 'https://school.zportal.nl' },
-        notifications: { enabled: true, topic: 'test-topic', baseUrl: 'https://ntfy.sh' },
-      })
+      seedStore(store)
       store.save()
 
       const first = makeWatcher(store, {
@@ -838,10 +928,10 @@ describe('Watcher', () => {
       await first.check('test')
       appointments.length = 0
       await first.check('test')
-      assert.equal(store.get().appointments.a.pending.length, 1)
+      assert.equal(store.get().accounts[0].appointments.a.pending.length, 1)
 
       const reloaded = new Store(file, { logger: { warn() {} } })
-      assert.equal(reloaded.get().appointments.a.pending.length, 1, 'the removal must survive a restart')
+      assert.equal(reloaded.get().accounts[0].appointments.a.pending.length, 1, 'the removal must survive a restart')
 
       const sent = []
       const restarted = makeWatcher(reloaded, {
@@ -854,7 +944,7 @@ describe('Watcher', () => {
       assert.equal(result.delivered, 1)
       assert.equal(sent.length, 1)
       assert.equal(sent[0].title, 'Lesson removed: Nederlands')
-      assert.equal(reloaded.get().appointments.a.pending.length, 0)
+      assert.equal(reloaded.get().accounts[0].appointments.a.pending.length, 0)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -1097,10 +1187,7 @@ describe('Watcher', () => {
         })
 
       const firstStore = new Store(file, { logger: { warn() {} } })
-      Object.assign(firstStore.get(), {
-        connection: { accessToken: 'token', userCode: 'u1', portalUrl: 'https://school.zportal.nl' },
-        notifications: { enabled: true, topic: 'test-topic', baseUrl: 'https://ntfy.sh' },
-      })
+      seedStore(firstStore)
       firstStore.save()
 
       const sent = []
@@ -1111,8 +1198,8 @@ describe('Watcher', () => {
       assert.equal(sent.length, 1)
 
       const reloaded = new Store(file, { logger: { warn() {} } })
-      assert.equal(reloaded.get().appointments.a.pending.length, 0, 'the delivered warning must be on disk')
-      assert.equal(reloaded.get().alerts.length, 1)
+      assert.equal(reloaded.get().accounts[0].appointments.a.pending.length, 0, 'the delivered warning must be on disk')
+      assert.equal(reloaded.get().accounts[0].alerts.length, 1)
 
       const resent = []
       const restarted = makeWatcher(reloaded, resent)
@@ -1120,7 +1207,7 @@ describe('Watcher', () => {
 
       assert.equal(afterRestart.ok, true)
       assert.equal(resent.length, 0, 'a restart must not repeat a warning')
-      assert.equal(reloaded.get().alerts.length, 1)
+      assert.equal(reloaded.get().accounts[0].alerts.length, 1)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -1144,10 +1231,7 @@ describe('Watcher', () => {
         })
 
       const store = new Store(file, { logger: { warn() {} } })
-      Object.assign(store.get(), {
-        connection: { accessToken: 'token', userCode: 'u1', portalUrl: 'https://school.zportal.nl' },
-        notifications: { enabled: true, topic: 'test-topic', baseUrl: 'https://ntfy.sh' },
-      })
+      seedStore(store)
       store.save()
 
       const first = makeWatcher(store, {
@@ -1158,11 +1242,11 @@ describe('Watcher', () => {
       await first.check('test')
       appointments[0] = apiAppointment({ id: 2, cancelled: true, lastModified: 200 })
       await first.check('test')
-      assert.equal(store.get().appointments.a.pending.length, 1)
+      assert.equal(store.get().accounts[0].appointments.a.pending.length, 1)
 
       const reloaded = new Store(file, { logger: { warn() {} } })
       assert.equal(
-        reloaded.get().appointments.a.pending.length,
+        reloaded.get().accounts[0].appointments.a.pending.length,
         1,
         'the undelivered warning must survive a restart',
       )
@@ -1178,10 +1262,292 @@ describe('Watcher', () => {
       assert.equal(result.delivered, 1)
       assert.equal(sent.length, 1)
       assert.equal(sent[0].title, 'Lesson cancelled: Nederlands')
-      assert.equal(reloaded.get().appointments.a.pending.length, 0)
+      assert.equal(reloaded.get().accounts[0].appointments.a.pending.length, 0)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
+  })
+
+  it('announces a lesson that is added after the baseline', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+    await watcher.check('test')
+
+    appointments.push(
+      apiAppointment({
+        id: 2,
+        appointmentInstance: 'b',
+        start: NOW + 5400,
+        end: NOW + 7200,
+        subjects: ['Frans'],
+        teachers: ['Bakker'],
+        locations: ['101'],
+      }),
+    )
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 1)
+    assert.equal(result.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'New lesson: Frans')
+    assert.match(sent[0].message, /Frans was added to the timetable/)
+    assert.deepEqual(
+      state.alerts[0].events.map((event) => event.kind),
+      ['added'],
+    )
+  })
+
+  it('announces content changes only when that destination asks for them', async () => {
+    const appointments = [apiAppointment({ content: 'Lees hoofdstuk 2.' })]
+    const { watcher, state, sent } = harness({ appointments })
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 2, content: 'Lees hoofdstuk 3.', lastModified: 200 })
+    const off = await watcher.check('test')
+    assert.equal(off.alerts, 0, 'content is off by default')
+    assert.equal(sent.length, 0)
+
+    state.notifications.targets[0].events.content = true
+    appointments[0] = apiAppointment({ id: 3, content: 'Lees hoofdstuk 4.', lastModified: 300 })
+    const on = await watcher.check('test')
+
+    assert.equal(on.alerts, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'Content changed: Nederlands')
+    assert.match(sent[0].message, /Content: Lees hoofdstuk 3\. → Lees hoofdstuk 4\./)
+    assert.equal(state.alerts[0].events[0].kind, 'content')
+  })
+
+  it('keeps a failed destination pending while the other destination is sent once', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    const second = {
+      id: 'parents',
+      label: 'Parents',
+      enabled: true,
+      server: 'https://ntfy.sh',
+      topic: 'parents-topic',
+      events: { ...DEFAULT_EVENTS },
+      accounts: 'all',
+      priority: 3,
+      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+      language: 'nl',
+      template: 'compact',
+    }
+    state.notifications.targets.push(second)
+    await watcher.check('test')
+
+    const originalSend = notifier.sendAlert.bind(notifier)
+    notifier.sendAlert = async (payload) => {
+      if (payload.target.id === 'phone') throw new Error('Phone is offline')
+      return originalSend(payload)
+    }
+
+    appointments[0] = apiAppointment({ id: 2, locations: ['112'], lastModified: 200 })
+    const first = await watcher.check('test')
+
+    assert.equal(first.alerts, 1)
+    assert.equal(first.delivered, 1, 'only the parent destination accepted the push')
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].target.id, 'parents')
+    assert.equal(sent[0].title, 'Lokaal gewijzigd: Nederlands')
+    const record = state.appointments.a
+    assert.equal(record.pendingByTarget.phone.length, 1)
+    assert.equal(record.pendingByTarget.parents, undefined)
+    assert.equal(state.alerts[0].deliveries.phone.delivered, false)
+    assert.equal(state.alerts[0].deliveries.parents.delivered, true)
+
+    notifier.sendAlert = originalSend
+    const retried = await watcher.check('test')
+
+    assert.equal(retried.delivered, 1)
+    assert.equal(sent.length, 2)
+    assert.equal(sent[1].target.id, 'phone')
+    assert.equal(state.appointments.a.pendingByTarget.phone, undefined)
+    assert.equal(state.alerts.length, 1, 'the retry updates the same history row')
+    assert.equal(state.alerts[0].attempts, 2)
+  })
+
+  it('keeps the union of differently filtered events in one history row', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+    const second = {
+      id: 'parents',
+      label: 'Parents',
+      enabled: true,
+      server: 'https://ntfy.sh',
+      topic: 'parents-topic',
+      events: { ...DEFAULT_EVENTS, room: false, teacher: true },
+      accounts: 'all',
+      priority: 3,
+      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+      language: 'en',
+      template: 'detailed',
+    }
+    state.notifications.targets[0].events.teacher = false
+    state.notifications.targets.push(second)
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({
+      id: 2,
+      locations: ['112'],
+      teachers: ['Bakker'],
+      lastModified: 200,
+    })
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 1)
+    assert.equal(result.delivered, 2)
+    assert.equal(sent.length, 2)
+    assert.equal(sent.find((payload) => payload.target.id === 'phone').title, 'Room changed: Nederlands')
+    assert.equal(sent.find((payload) => payload.target.id === 'parents').title, 'Teacher changed: Nederlands')
+    assert.equal(state.alerts.length, 1)
+    assert.equal(state.alerts[0].title, 'Lesson changed: Nederlands')
+    assert.deepEqual(
+      state.alerts[0].events.map((event) => event.kind).sort(),
+      ['room', 'teacher'],
+    )
+    assert.equal(state.alerts[0].deliveries.phone.delivered, true)
+    assert.equal(state.alerts[0].deliveries.parents.delivered, true)
+  })
+
+  it('postpones only the destination whose quiet hours are on', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+    state.notifications.targets[0].quietHours = { enabled: true, start: '00:00', end: '00:00' }
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 2, locations: ['112'], lastModified: 200 })
+    const quiet = await watcher.check('test')
+
+    assert.equal(quiet.alerts, 1)
+    assert.equal(quiet.delivered, 0)
+    assert.equal(sent.length, 0)
+    assert.equal(state.appointments.a.pendingByTarget.phone.length, 1)
+
+    state.notifications.targets[0].quietHours.enabled = false
+    const later = await watcher.check('test')
+
+    assert.equal(later.delivered, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(state.appointments.a.pendingByTarget.phone, undefined)
+  })
+
+  it('sends one daily summary per day after the chosen time', async () => {
+    const appointments = [apiAppointment({ start: NOW + 3600, end: NOW + 7200 })]
+    const { watcher, state, sent } = harness({ appointments })
+    await watcher.check('test')
+
+    state.digest = {
+      enabled: true,
+      time: '00:00',
+      lastSentDate: null,
+      lastError: null,
+      lastAttemptAt: null,
+    }
+    const first = await watcher.check('test')
+
+    assert.equal(first.digest.sent, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].digest, true)
+    assert.equal(sent[0].title, 'Zermelo Alert · Today')
+    assert.match(sent[0].message, /Today: 1 lesson, 0 cancelled\./)
+    assert.equal(state.digest.lastSentDate, '2027-01-15')
+
+    const again = await watcher.check('test')
+    assert.equal(again.digest, null, 'the summary is not repeated on the same day')
+    assert.equal(sent.length, 1)
+  })
+
+  it('retries only the destination that missed the daily summary', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent, notifier } = harness({ appointments })
+    const second = {
+      id: 'parents',
+      label: 'Parents',
+      enabled: true,
+      server: 'https://ntfy.sh',
+      topic: 'parents-topic',
+      events: { ...DEFAULT_EVENTS },
+      accounts: 'all',
+      priority: 3,
+      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+      language: 'nl',
+      template: 'compact',
+    }
+    state.notifications.targets.push(second)
+    await watcher.check('test')
+
+    state.digest = {
+      enabled: true,
+      time: '00:00',
+      lastSentDate: null,
+      lastSentByTarget: {},
+      lastError: null,
+      lastAttemptAt: null,
+    }
+    const originalSend = notifier.sendAlert.bind(notifier)
+    notifier.sendAlert = async (payload) => {
+      if (payload.target.id === 'phone') throw new Error('Phone is offline')
+      return originalSend(payload)
+    }
+
+    const partial = await watcher.check('test')
+    assert.equal(partial.digest.sent, 1)
+    assert.equal(partial.digest.pending, 1)
+    assert.equal(partial.digest.error, 'Phone is offline')
+    assert.equal(state.digest.lastSentByTarget.parents, '2027-01-15')
+    assert.equal(state.digest.lastSentByTarget.phone, undefined)
+    assert.equal(state.digest.lastSentDate, '2027-01-15')
+
+    // The retry window has passed; the parent destination already has the
+    // summary, so only the failed phone receives it now.
+    state.digest.lastAttemptAt = NOW * 1000 - 11 * 60 * 1000
+    notifier.sendAlert = originalSend
+    const retried = await watcher.check('test')
+
+    assert.equal(retried.digest.sent, 1)
+    assert.equal(retried.digest.pending, 0)
+    assert.equal(state.digest.lastSentByTarget.phone, '2027-01-15')
+    assert.equal(state.digest.lastSentByTarget.parents, '2027-01-15')
+    assert.equal(state.digest.lastError, null)
+    assert.deepEqual(
+      sent.filter((payload) => payload.digest).map((payload) => payload.target.id).sort(),
+      ['parents', 'phone'],
+    )
+  })
+
+  it('watches several accounts and names them in the push title', async () => {
+    const appointments = [apiAppointment()]
+    const { watcher, state, sent } = harness({ appointments })
+    const second = {
+      id: 'account-2',
+      label: 'Brother',
+      connection: { ...state.accounts[0].connection },
+      appointments: {},
+      lessons: [],
+      alerts: [],
+      stats: { warningsSent: 0 },
+      baselineAt: null,
+      lastCheckAt: null,
+      lastError: null,
+    }
+    state.accounts.push(second)
+    await watcher.check('test')
+
+    appointments[0] = apiAppointment({ id: 2, locations: ['112'], lastModified: 200 })
+    const result = await watcher.check('test')
+
+    assert.equal(result.accounts.length, 2)
+    assert.equal(result.alerts, 2)
+    assert.equal(result.delivered, 2)
+    assert.equal(sent.length, 2)
+    assert.deepEqual(
+      sent.map((payload) => payload.title).sort(),
+      ['Brother · Room changed: Nederlands', 'school · Room changed: Nederlands'],
+    )
+    assert.equal(state.accounts[0].alerts.length, 1)
+    assert.equal(state.accounts[1].alerts.length, 1)
   })
 
   it('keeps exactly one live interval when the cadence changes', () => {

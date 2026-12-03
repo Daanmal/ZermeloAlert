@@ -28,6 +28,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check the tag matches package.json
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="${{ github.ref_name }}"
+          if [ "${tag#v}" != "$version" ]; then
+            echo "Release tag $tag does not match package.json version $version." >&2
+            exit 1
+          fi
+
+      - name: Prepare the tag-pinned setup scripts
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          if (-not $tag) { throw 'No release tag was provided.' }
+          New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
+          $setup = Get-Content -LiteralPath 'ZermeloAlert-Setup.bat' -Raw
+          $pinned = $setup.Replace('archive/refs/heads/main.zip', "archive/refs/tags/$tag.zip")
+          if ($pinned -eq $setup) { throw 'The setup script no longer contains the main ZIP URL.' }
+          if (-not (Select-String -InputObject $pinned -Pattern "archive/refs/tags/$tag.zip" -SimpleMatch -Quiet)) {
+            throw 'The tag-pinned ZIP URL was not written.'
+          }
+          # The batch file must keep Windows line endings and plain ASCII.
+          $pinned = $pinned -replace "`r?`n", "`r`n"
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\ZermeloAlert-Setup.bat'), $pinned, [Text.Encoding]::ASCII)
+          Copy-Item -LiteralPath 'dist\ZermeloAlert-Setup.bat' -Destination 'dist\ZermeloAlertWin.bat' -Force
+
       - name: Bundle the Node.js LTS runtime
         shell: pwsh
         run: |
@@ -69,7 +96,8 @@ jobs:
         with:
           files: |
             dist/ZermeloAlert-Setup.exe
-            ZermeloAlert-Setup.bat
+            dist/ZermeloAlert-Setup.bat
+            dist/ZermeloAlertWin.bat
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

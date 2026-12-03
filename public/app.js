@@ -1,20 +1,33 @@
 const REFRESH_MS = 15_000
 const FALLBACK_TIME_ZONE = 'Europe/Amsterdam'
-const EVENT_KINDS = ['cancelled', 'removed', 'time', 'room', 'teacher', 'group']
+const EVENT_KINDS = ['cancelled', 'removed', 'added', 'time', 'room', 'teacher', 'group', 'content']
+const EVENT_LABELS = {
+  cancelled: 'Cancelled',
+  removed: 'Removed',
+  added: 'New lesson',
+  time: 'Time',
+  room: 'Room',
+  teacher: 'Teacher',
+  group: 'Group',
+  content: 'Content',
+}
 const POLL_OPTIONS = [30, 60, 120, 300, 600]
 
 const ui = {
   data: null,
   toastTimer: null,
   showConnectForm: false,
-  notifyDirty: false,
-  stopped: false,
+  reconnectId: null,
+  targetsDirty: false,
+  accountId: localStorage.getItem('zermelo-account') || 'all',
   update: null,
   updateChecked: false,
+  updateError: null,
   updating: false,
+  startup: null,
 }
-const formatters = new Map()
 
+const formatters = new Map()
 const byId = (id) => document.getElementById(id)
 
 function el(tag, props = {}, children = []) {
@@ -60,16 +73,14 @@ function formatDay(seconds) {
   return `${value('weekday')} ${value('day')} ${value('month')}`.replace(/\s+/g, ' ').trim()
 }
 
+function formatMoment(start, end) {
+  return `${formatDay(start)} · ${formatTimeRange(start, end)}`
+}
+
 function formatLongDate(milliseconds) {
   const parts = intl({ day: 'numeric', month: 'short', year: 'numeric' }).formatToParts(new Date(milliseconds))
   const value = (type) => parts.find((part) => part.type === type)?.value ?? ''
   return `${value('day')} ${value('month')} ${value('year')}`.replace(/\s+/g, ' ').trim()
-}
-
-function pollLabel(seconds) {
-  if (seconds < 60) return `${seconds} seconds`
-  const minutes = seconds / 60
-  return minutes === 1 ? '1 minute' : `${minutes} minutes`
 }
 
 function dayKey(seconds) {
@@ -89,6 +100,12 @@ function relative(milliseconds) {
   return `${Math.round(hours / 24)} d ago`
 }
 
+function pollLabel(seconds) {
+  if (seconds < 60) return `${seconds} seconds`
+  const minutes = seconds / 60
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`
+}
+
 function safeServerBase(value) {
   const raw = String(value ?? '').trim() || 'https://ntfy.sh'
   try {
@@ -98,6 +115,18 @@ function safeServerBase(value) {
   } catch {
     return 'https://ntfy.sh'
   }
+}
+
+function randomId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+  return `t-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+}
+
+function randomTopic() {
+  const bytes = new Uint32Array(1)
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
+  else bytes[0] = Math.floor(Math.random() * 2 ** 32)
+  return `zermelo-alert-${bytes[0].toString(36).padStart(7, '0').slice(0, 7)}`
 }
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -142,11 +171,6 @@ function hideError(node) {
   node.textContent = ''
 }
 
-function setInputValue(input, value) {
-  if (document.activeElement === input) return
-  if (input.value !== value) input.value = value
-}
-
 async function withBusy(button, label, task) {
   const original = button.textContent
   button.disabled = true
@@ -163,35 +187,59 @@ function emptyState(message) {
   return el('p', { class: 'empty', text: message })
 }
 
+function accountLabel(account) {
+  return account?.label || account?.connection?.userName || account?.connection?.school || 'Zermelo'
+}
+
+function connectedAccounts(data = ui.data) {
+  return (data?.accounts ?? []).filter((account) => account.connection?.connected)
+}
+
+function selectedAccounts(data = ui.data) {
+  const accounts = data?.accounts ?? []
+  if (ui.accountId === 'all') return accounts
+  return accounts.filter((account) => account.id === ui.accountId)
+}
+
 function render() {
   const data = ui.data
   if (!data) return
   renderStatus(data)
-  renderConnection(data)
-  renderNotifications(data)
+  renderAccountSelect(data)
+  renderAccounts(data)
+  renderConnectForm(data)
+  renderTargets(data)
   renderWatcher(data)
+  renderDigest(data)
   renderSchedule(data)
   renderHistory(data)
   renderUpdate()
+  renderStartup()
 }
 
 function renderStatus(data) {
   const pill = byId('status-pill')
-  const events = data.notifications.events ?? {}
-  const warningsOn =
-    data.notifications.enabled && data.notifications.topic && EVENT_KINDS.some((kind) => events[kind] !== false)
+  const accounts = connectedAccounts(data)
+  const targets = data.notifications?.targets ?? []
+  const warningsOn = targets.some(
+    (target) =>
+      target.enabled === true &&
+      target.topic &&
+      EVENT_KINDS.some((kind) => target.events?.[kind] === true),
+  )
+  const failed = (data.accounts ?? []).some((account) => account.lastError)
 
   let label = 'Not connected'
   let tone = ''
-  if (data.connection.connected) {
-    if (data.lastError) {
+  if (accounts.length > 0) {
+    if (failed) {
       label = 'Check failed'
       tone = 'danger'
     } else if (!warningsOn) {
       label = 'Watching · warnings off'
       tone = 'warn'
     } else {
-      label = 'Watching for updates'
+      label = accounts.length === 1 ? 'Watching for updates' : `Watching ${accounts.length} accounts`
       tone = 'ok'
     }
   }
@@ -200,38 +248,110 @@ function renderStatus(data) {
   pill.textContent = label
 }
 
-function renderConnection(data) {
-  const connection = data.connection
-  const showForm = !connection.connected || ui.showConnectForm
+function renderAccountSelect(data) {
+  const picker = byId('account-picker')
+  const select = byId('account-select')
+  const accounts = data.accounts ?? []
+  picker.hidden = accounts.length === 0
+  select.replaceChildren()
+  if (accounts.length === 0) return
 
-  byId('connect-form').hidden = !showForm
-  byId('connection-connected').hidden = !connection.connected
-  byId('reconnect-button').hidden = !connection.connected || ui.showConnectForm
-  if (showForm) updatePortalLink()
-
-  if (!connection.connected) return
-
-  const role = connection.isStudent ? 'student' : null
-  const who = connection.userName ? `Linked as ${connection.userName}` : 'Linked to Zermelo'
-  byId('connection-who').textContent = role ? `${who} · ${role}` : who
-  const bits = [connection.host]
-  if (connection.expiresAt) bits.push(`link valid until ${formatLongDate(connection.expiresAt * 1000)}`)
-  byId('connection-meta').textContent = bits.join(' · ')
-
-  const note = byId('connection-expiring')
-  if (connection.status === 'expired') {
-    note.hidden = false
-    note.className = 'hint danger'
-    note.textContent =
-      'This link has expired, so checks stopped. Generate a new code in the portal (Koppelingen → Koppel App) and connect again.'
-  } else if (connection.status === 'expiring') {
-    note.hidden = false
-    note.className = 'hint warn'
-    note.textContent =
-      'This link expires within two weeks. Generate a new code in the portal (Koppelingen → Koppel App) and connect again.'
-  } else {
-    note.hidden = true
+  select.append(el('option', { value: 'all', text: 'All accounts' }))
+  for (const account of accounts) {
+    select.append(el('option', { value: account.id, text: accountLabel(account) }))
   }
+
+  if (ui.accountId !== 'all' && !accounts.some((account) => account.id === ui.accountId)) {
+    ui.accountId = 'all'
+  }
+  select.value = ui.accountId
+}
+
+function renderAccounts(data) {
+  const list = byId('accounts-list')
+  const accounts = data.accounts ?? []
+  list.replaceChildren()
+  byId('accounts-empty').hidden = accounts.length > 0 || ui.showConnectForm
+
+  for (const account of accounts) {
+    const row = el('div', { class: 'account-row' })
+    const head = el('div', { class: 'account-head' })
+    head.append(el('strong', { class: 'account-name', text: accountLabel(account) }))
+
+    const connection = account.connection ?? {}
+    let statusText = connection.isStudent ? 'student' : 'connected'
+    let statusTone = 'ok'
+    if (connection.status === 'expired') {
+      statusText = 'link expired'
+      statusTone = 'danger'
+    } else if (connection.status === 'expiring') {
+      statusText = 'link expires soon'
+      statusTone = 'warn'
+    }
+    head.append(el('span', { class: `tag ${statusTone}`, text: statusText }))
+    row.append(head)
+
+    const meta = [connection.host || connection.school]
+    if (connection.expiresAt) meta.push(`valid until ${formatLongDate(connection.expiresAt * 1000)}`)
+    row.append(el('p', { class: 'meta', text: meta.filter(Boolean).join(' · ') }))
+
+    if (connection.status === 'expired' || connection.status === 'expiring') {
+      row.append(
+        el('p', {
+          class: connection.status === 'expired' ? 'hint danger' : 'hint warn',
+          text:
+            connection.status === 'expired'
+              ? 'This link has expired, so checks stopped. Reconnect with a new link code from the portal.'
+              : 'This link expires within two weeks. Reconnect with a new link code when convenient.',
+        }),
+      )
+    }
+
+    if (account.lastError) {
+      row.append(el('p', { class: 'hint danger', text: account.lastError.message }))
+    }
+
+    const actions = el('div', { class: 'account-actions' })
+    const reconnect = el('button', { class: 'btn subtle small', type: 'button', text: 'Reconnect' })
+    reconnect.addEventListener('click', () => {
+      ui.showConnectForm = true
+      ui.reconnectId = account.id
+      byId('school').value = connection.school || ''
+      byId('account-label').value = accountLabel(account)
+      byId('code').value = ''
+      hideError(byId('connect-error'))
+      renderConnectForm(ui.data)
+      byId('code').focus()
+    })
+    const remove = el('button', { class: 'btn subtle small danger-text', type: 'button', text: 'Remove' })
+    remove.addEventListener('click', async () => {
+      if (!window.confirm(`Remove ${accountLabel(account)} and its warning history?`)) return
+      try {
+        const result = await api(`/api/accounts/${encodeURIComponent(account.id)}`, { method: 'DELETE' })
+        ui.data = result.state
+        if (ui.accountId === account.id) ui.accountId = 'all'
+        localStorage.setItem('zermelo-account', ui.accountId)
+        render()
+        showToast(`${accountLabel(account)} removed.`)
+      } catch (error) {
+        showToast(error.message, 'danger')
+      }
+    })
+    actions.append(reconnect, remove)
+    row.append(actions)
+    list.append(row)
+  }
+}
+
+function renderConnectForm(data) {
+  const form = byId('connect-form')
+  form.hidden = !ui.showConnectForm
+  byId('add-account-button').hidden = ui.showConnectForm
+  if (!ui.showConnectForm) return
+  updatePortalLink()
+  byId('connect-button').textContent = ui.reconnectId ? 'Reconnect' : 'Connect Zermelo'
+  byId('account-label').hidden = Boolean(ui.reconnectId)
+  void data
 }
 
 function portalHref(value) {
@@ -258,53 +378,404 @@ function updatePortalLink() {
   link.hidden = false
 }
 
-function renderNotifications(data) {
-  const notifications = data.notifications
+function targetNode(target, accounts) {
+  const card = el('div', { class: 'target-card' })
+  card.dataset.target = target.id
 
-  // A background refresh must not overwrite edits that have not been saved yet.
-  if (!ui.notifyDirty) {
-    byId('notify-enabled').checked = notifications.enabled === true
-    setInputValue(byId('notify-topic'), notifications.topic ?? '')
-    setInputValue(byId('notify-server'), notifications.baseUrl ?? 'https://ntfy.sh')
+  const head = el('div', { class: 'target-head' })
+  const label = el('input', {
+    class: 'target-label',
+    type: 'text',
+    'data-field': 'label',
+    maxlength: '40',
+    'aria-label': 'Destination name',
+    placeholder: 'My phone',
+  })
+  label.value = target.label ?? ''
+  head.append(label)
 
-    const events = notifications.events ?? {}
-    for (const kind of EVENT_KINDS) {
-      byId(`event-${kind}`).checked = events[kind] !== false
-    }
-    byId('watch-study').checked = data.watcher.includeStudyHours !== false
+  const toggle = el('label', { class: 'switch compact' })
+  const enabled = el('input', { type: 'checkbox', 'data-field': 'enabled' })
+  enabled.checked = target.enabled === true
+  toggle.append(enabled, el('span', { class: 'switch-track', 'aria-hidden': 'true' }), el('span', { text: 'On' }))
+  head.append(toggle)
+
+  const remove = el('button', { class: 'btn subtle small danger-text', type: 'button', 'data-action': 'remove', text: 'Remove' })
+  head.append(remove)
+  card.append(head)
+
+  const topicRow = el('div', { class: 'target-topic-row' })
+  const topic = el('input', { type: 'text', 'data-field': 'topic', placeholder: 'zermelo-alert-4f8c1a', 'aria-label': 'ntfy topic' })
+  topic.value = target.topic ?? ''
+  const generate = el('button', { class: 'btn subtle small', type: 'button', 'data-action': 'generate', text: 'Generate' })
+  topicRow.append(topic, generate)
+  card.append(field('ntfy topic', topicRow))
+
+  const server = el('input', { type: 'url', 'data-field': 'server', placeholder: 'https://ntfy.sh', 'aria-label': 'ntfy server' })
+  server.value = target.server ?? 'https://ntfy.sh'
+  card.append(field('ntfy server', server))
+
+  const events = el('fieldset', { class: 'events target-events' })
+  events.append(el('legend', { text: 'Send me' }))
+  for (const kind of EVENT_KINDS) {
+    const check = el('input', { type: 'checkbox', 'data-event': kind })
+    check.checked = target.events?.[kind] === true
+    events.append(el('label', { class: 'check' }, [check, document.createTextNode(` ${EVENT_LABELS[kind]}`)]))
+  }
+  card.append(events)
+
+  const routing = el('fieldset', { class: 'events target-events target-routing' })
+  routing.append(el('legend', { text: 'Accounts' }))
+  const allAccounts = el('label', { class: 'check' })
+  const allCheck = el('input', { type: 'checkbox', 'data-account': 'all' })
+  const allSelected = target.accounts === 'all'
+  allCheck.checked = allSelected
+  allAccounts.append(allCheck, document.createTextNode(' All accounts'))
+  routing.append(allAccounts)
+
+  const accountChecks = []
+  for (const account of accounts) {
+    const option = el('label', { class: 'check' })
+    const check = el('input', { type: 'checkbox', 'data-account': account.id })
+    check.checked = allSelected || (target.accounts ?? []).includes(account.id)
+    check.disabled = allSelected
+    accountChecks.push(check)
+    option.append(check, document.createTextNode(` ${accountLabel(account)}`))
+    routing.append(option)
   }
 
-  updateNtfyLink()
+  allCheck.addEventListener('change', () => {
+    for (const check of accountChecks) {
+      check.disabled = allCheck.checked
+      check.checked = allCheck.checked
+    }
+    markDirty()
+  })
+  card.append(routing)
+
+  const options = el('div', { class: 'target-options' })
+  const priority = el('select', { 'data-field': 'priority' })
+  for (const value of [1, 2, 3, 4, 5]) {
+    priority.append(el('option', { value: String(value), text: value === 4 ? '4 · normal' : String(value) }))
+  }
+  priority.value = String(target.priority ?? 4)
+  options.append(field('Priority', priority))
+
+  const template = el('select', { 'data-field': 'template' })
+  template.append(el('option', { value: 'detailed', text: 'Detailed' }), el('option', { value: 'compact', text: 'Compact' }))
+  template.value = target.template ?? 'detailed'
+  options.append(field('Message', template))
+
+  const language = el('select', { 'data-field': 'language' })
+  language.append(el('option', { value: 'en', text: 'English' }), el('option', { value: 'nl', text: 'Nederlands' }))
+  language.value = target.language ?? 'en'
+  options.append(field('Language', language))
+  card.append(options)
+
+  const quiet = el('div', { class: 'target-quiet' })
+  const quietSwitch = el('label', { class: 'switch compact' })
+  const quietEnabled = el('input', { type: 'checkbox', 'data-field': 'quiet-enabled' })
+  quietEnabled.checked = target.quietHours?.enabled === true
+  quietSwitch.append(
+    quietEnabled,
+    el('span', { class: 'switch-track', 'aria-hidden': 'true' }),
+    el('span', { text: 'Quiet hours' }),
+  )
+  quiet.append(quietSwitch)
+  const start = el('input', { type: 'time', 'data-field': 'quiet-start', 'aria-label': 'Quiet hours start' })
+  start.value = target.quietHours?.start ?? '22:00'
+  const end = el('input', { type: 'time', 'data-field': 'quiet-end', 'aria-label': 'Quiet hours end' })
+  end.value = target.quietHours?.end ?? '07:00'
+  quiet.append(start, el('span', { class: 'meta', text: 'to' }), end)
+  card.append(quiet)
+
+  const actions = el('div', { class: 'target-actions' })
+  const test = el('button', { class: 'btn subtle small', type: 'button', 'data-action': 'test', text: 'Send test' })
+  actions.append(test)
+  const preview = el('a', {
+    class: 'meta',
+    href: 'https://docs.ntfy.sh/',
+    target: '_blank',
+    rel: 'noopener noreferrer',
+    text: 'How ntfy works',
+  })
+  actions.append(preview)
+  card.append(actions)
+
+  const updatePreview = () => {
+    const value = topic.value.trim()
+    if (/^[-_A-Za-z0-9]{1,64}$/.test(value)) {
+      preview.href = `${safeServerBase(server.value)}/${encodeURIComponent(value)}`
+      preview.textContent = 'Preview the topic'
+    } else {
+      preview.href = 'https://docs.ntfy.sh/'
+      preview.textContent = 'How ntfy works'
+    }
+  }
+  updatePreview()
+
+  const markDirty = () => {
+    ui.targetsDirty = true
+    byId('targets-empty').hidden = true
+  }
+  card.addEventListener('input', () => {
+    markDirty()
+    updatePreview()
+  })
+  card.addEventListener('change', markDirty)
+
+  generate.addEventListener('click', () => {
+    topic.value = randomTopic()
+    markDirty()
+    updatePreview()
+    topic.focus()
+  })
+
+  remove.addEventListener('click', () => {
+    card.remove()
+    ui.targetsDirty = true
+    byId('targets-empty').hidden = byId('targets-list').children.length > 0
+  })
+
+  test.addEventListener('click', () =>
+    withBusy(test, 'Sending…', async () => {
+      try {
+        await api('/api/test-notification', { method: 'POST', body: { target: collectTarget(card) } })
+        showToast('Test warning sent. Check your phone.')
+      } catch (error) {
+        showToast(error.message, 'danger')
+      }
+    }),
+  )
+
+  return card
 }
 
-function updateNtfyLink() {
-  const topic = byId('notify-topic').value.trim()
-  const link = byId('ntfy-link')
-  if (/^[-_A-Za-z0-9]{1,64}$/.test(topic)) {
-    link.href = `${safeServerBase(byId('notify-server').value)}/${encodeURIComponent(topic)}`
-    link.textContent = 'Preview the topic'
-  } else {
-    link.href = 'https://docs.ntfy.sh/'
-    link.textContent = 'How ntfy works'
+function field(label, control) {
+  const wrap = el('label', { class: 'field' })
+  wrap.append(el('span', { text: label }), control)
+  return wrap
+}
+
+function collectTarget(card) {
+  const get = (name) => card.querySelector(`[data-field="${name}"]`)
+  const value = (name) => get(name)?.value?.trim?.() ?? ''
+  const events = {}
+  for (const kind of EVENT_KINDS) {
+    events[kind] = card.querySelector(`[data-event="${kind}"]`)?.checked === true
+  }
+  const allAccounts = card.querySelector('[data-account="all"]')?.checked === true
+  const chosenAccounts = [...card.querySelectorAll('[data-account]')]
+    .filter((check) => check.dataset.account !== 'all' && check.checked)
+    .map((check) => check.dataset.account)
+
+  return {
+    id: card.dataset.target,
+    label: value('label') || 'Phone',
+    enabled: get('enabled')?.checked === true,
+    topic: value('topic'),
+    server: value('server') || 'https://ntfy.sh',
+    events,
+    accounts: allAccounts ? 'all' : chosenAccounts,
+    priority: Number(get('priority')?.value ?? 4),
+    quietHours: {
+      enabled: get('quiet-enabled')?.checked === true,
+      start: get('quiet-start')?.value || '22:00',
+      end: get('quiet-end')?.value || '07:00',
+    },
+    language: get('language')?.value === 'nl' ? 'nl' : 'en',
+    template: get('template')?.value === 'compact' ? 'compact' : 'detailed',
+  }
+}
+
+function renderTargets(data) {
+  if (ui.targetsDirty) return
+  const list = byId('targets-list')
+  const targets = data.notifications?.targets ?? []
+  list.replaceChildren()
+  byId('targets-empty').hidden = targets.length > 0
+  for (const target of targets) {
+    list.append(targetNode(target, data.accounts ?? []))
+  }
+}
+
+function newTarget() {
+  return {
+    id: randomId(),
+    label: 'My phone',
+    enabled: true,
+    topic: randomTopic(),
+    server: 'https://ntfy.sh',
+    events: {
+      cancelled: true,
+      removed: true,
+      added: true,
+      time: true,
+      room: true,
+      teacher: true,
+      group: true,
+      content: false,
+    },
+    accounts: 'all',
+    priority: 4,
+    quietHours: { enabled: false, start: '22:00', end: '07:00' },
+    language: 'en',
+    template: 'detailed',
   }
 }
 
 function renderWatcher(data) {
   const seconds = data.watcher.pollSeconds
+  const lastCheck = (data.accounts ?? [])
+    .map((account) => account.lastCheckAt)
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => b - a)[0]
   byId('poll-every').textContent = `every ${pollLabel(seconds)}`
-  byId('last-check').textContent = data.lastCheckAt ? relative(data.lastCheckAt) : 'not yet'
+  byId('last-check').textContent = lastCheck ? relative(lastCheck) : 'not yet'
   byId('warning-count').textContent = String(data.stats?.warningsSent ?? 0)
-  byId('check-button').disabled = !data.connection.connected || data.watcher.checking
+  byId('check-button').disabled = (data.accounts ?? []).length === 0 || data.watcher.checking
+  byId('watch-study').checked = data.watcher.includeStudyHours !== false
 
   const select = byId('poll-interval')
+  if (select.options.length === 0) {
+    for (const option of POLL_OPTIONS) select.append(el('option', { value: String(option), text: pollLabel(option) }))
+  }
   if (![...select.options].some((option) => Number(option.value) === seconds)) {
     select.append(el('option', { value: String(seconds), text: pollLabel(seconds) }))
   }
   if (document.activeElement !== select) select.value = String(seconds)
 
   const error = byId('watch-error')
-  if (data.lastError) showError(error, data.lastError.message)
+  const failed = (data.accounts ?? []).find((account) => account.lastError)
+  if (failed) showError(error, `${accountLabel(failed)}: ${failed.lastError.message}`)
   else hideError(error)
+}
+
+function renderDigest(data) {
+  const digest = data.digest ?? {}
+  if (document.activeElement !== byId('digest-enabled')) {
+    byId('digest-enabled').checked = digest.enabled === true
+  }
+  if (document.activeElement !== byId('digest-time')) {
+    byId('digest-time').value = digest.time ?? '07:30'
+  }
+  byId('digest-status').textContent = digest.lastSentDate
+    ? `Last summary sent for ${digest.lastSentDate}.`
+    : 'No summary sent yet.'
+  const error = byId('digest-error')
+  if (digest.lastError) showError(error, digest.lastError)
+  else hideError(error)
+}
+
+function renderSchedule(data) {
+  const container = byId('schedule')
+  container.replaceChildren()
+  const accounts = selectedAccounts(data)
+  byId('schedule-note').hidden = accounts.length === 0
+
+  if (accounts.length === 0) {
+    container.append(emptyState('Add a Zermelo account to see the timetable.'))
+    byId('schedule-range').textContent = ''
+    return
+  }
+
+  const rows = []
+  for (const account of accounts) {
+    for (const lesson of account.lessons ?? []) {
+      rows.push({ lesson, account })
+    }
+  }
+  rows.sort((a, b) => a.lesson.start - b.lesson.start)
+  if (rows.length === 0) {
+    container.append(emptyState('No lessons in the next two weeks.'))
+    byId('schedule-range').textContent = ''
+    return
+  }
+
+  byId('schedule-range').textContent = `${formatDay(rows[0].lesson.start)} – ${formatDay(rows.at(-1).lesson.start)}`
+  const byDay = new Map()
+  for (const row of rows) {
+    const key = dayKey(row.lesson.start)
+    if (!byDay.has(key)) byDay.set(key, [])
+    byDay.get(key).push(row)
+  }
+
+  for (const [key, entries] of byDay) {
+    const day = el('div', { class: 'schedule-day' })
+    day.append(el('h3', { class: 'day-title', text: entries[0] ? formatDay(entries[0].lesson.start) : key }))
+    for (const { lesson, account } of entries) {
+      const row = el('div', { class: `lesson${lesson.cancelled ? ' cancelled' : ''}` })
+      const time = el('div', { class: 'lesson-time', text: formatTimeRange(lesson.start, lesson.end) })
+      const body = el('div', { class: 'lesson-body' })
+      const title = el('div', { class: 'lesson-subject' })
+      title.append(document.createTextNode(lesson.subject || 'Lesson'))
+      if (accounts.length > 1) title.append(el('span', { class: 'lesson-account', text: accountLabel(account) }))
+      if (lesson.cancelled) title.append(el('span', { class: 'tag danger', text: 'cancelled' }))
+      body.append(title)
+      const meta = [lesson.teachers?.join(', '), lesson.locations?.join(', '), lesson.groups?.join(', ')]
+        .filter(Boolean)
+        .join(' · ')
+      if (meta) body.append(el('div', { class: 'lesson-meta', text: meta }))
+      if (lesson.changeDescription || lesson.schedulerRemark) {
+        body.append(el('div', { class: 'lesson-note', text: lesson.changeDescription || lesson.schedulerRemark }))
+      }
+      row.append(time, body)
+      day.append(row)
+    }
+    container.append(day)
+  }
+}
+
+function renderHistory(data) {
+  const list = byId('history')
+  list.replaceChildren()
+  const accounts = selectedAccounts(data)
+  const rows = []
+  for (const account of accounts) {
+    for (const alert of account.alerts ?? []) rows.push({ alert, account })
+  }
+  rows.sort((a, b) => b.alert.at - a.alert.at)
+  if (rows.length === 0) {
+    list.append(el('li', { class: 'empty-item' }, [emptyState('No warnings yet.')]))
+    return
+  }
+
+  for (const { alert, account } of rows.slice(0, 30)) {
+    const item = el('li', { class: 'history-item' })
+    const title = el('div', { class: 'history-title', text: alert.title || 'Timetable change' })
+    const meta = el('div', { class: 'history-meta' })
+    meta.append(document.createTextNode(`${accountLabel(account)} · ${relative(alert.at)}`))
+    const lesson = alert.lesson
+    if (lesson?.start) meta.append(document.createTextNode(` · ${formatMoment(lesson.start, lesson.end)}`))
+    item.append(title, meta)
+
+    const events = el('div', { class: 'history-events' })
+    for (const event of alert.events ?? []) {
+      events.append(
+        el('span', {
+          class: 'history-event',
+          text: event.text ? `${event.label}: ${event.text}` : event.label,
+        }),
+      )
+    }
+    if (events.children.length > 0) item.append(events)
+
+    const deliveries = Object.entries(alert.deliveries ?? {})
+    if (deliveries.length > 0) {
+      const chips = el('div', { class: 'history-deliveries' })
+      for (const [targetId, entry] of deliveries) {
+        const target = (data.notifications?.targets ?? []).find((candidate) => candidate.id === targetId)
+        const label = target?.label || 'Destination'
+        const text = entry.delivered ? `${label}: sent` : `${label}: ${entry.error || 'not sent'}`
+        chips.append(el('span', { class: `chip ${entry.delivered ? 'ok' : 'danger'}`, text }))
+      }
+      item.append(chips)
+    } else if (alert.error) {
+      item.append(el('div', { class: 'history-deliveries' }, [el('span', { class: 'chip danger', text: alert.error })]))
+    }
+
+    list.append(item)
+  }
 }
 
 function renderUpdate() {
@@ -314,17 +785,23 @@ function renderUpdate() {
   const button = byId('update-button')
   const detail = byId('update-detail')
   const manual = byId('update-manual')
+  const errorBox = byId('update-error')
 
   if (!info) {
     version.textContent = 'Version …'
-    status.textContent = ui.updateChecked ? 'could not check' : 'Checking for updates…'
+    status.textContent = ui.updateError ? 'could not check' : ui.updateChecked ? 'up to date' : 'Checking for updates…'
     button.hidden = true
     detail.hidden = true
+    if (ui.updateError) showError(errorBox, ui.updateError)
+    else hideError(errorBox)
     return
   }
 
+  hideError(errorBox)
   version.textContent = `Version ${info.currentVersion}`
-  manual.hidden = info.canUpdate
+  const canInstall =
+    info.updateAvailable === true && info.canUpdate === true && Boolean(info.setupDownloadUrl)
+  manual.hidden = canInstall || !info.updateAvailable
 
   if (ui.updating) {
     status.textContent = 'updating…'
@@ -335,335 +812,212 @@ function renderUpdate() {
   }
 
   if (info.updateAvailable) {
-    status.textContent = 'update available'
-    button.hidden = !info.canUpdate
-    detail.hidden = !info.canUpdate
-    detail.textContent = info.canUpdate
-      ? 'This installs the latest version from GitHub. Your Zermelo link, settings and warning history are kept. The dashboard closes while the app restarts.'
-      : ''
-  } else {
-    status.textContent = 'up to date'
-    button.hidden = true
-    detail.hidden = false
-    detail.textContent = info.latestCommitShort
-      ? `You have the latest version (${info.latestCommitShort}).`
-      : 'You have the latest version.'
+    status.textContent = `update available (${info.latestVersion ?? info.latestTag ?? ''})`
+    button.hidden = !canInstall
+    detail.hidden = !canInstall
+    const notes = info.releaseNotes ? ` ${info.releaseNotes.slice(0, 240)}` : ''
+    detail.textContent = `You have ${info.currentVersion}. Version ${info.latestVersion} is available.${notes}`
+    return
+  }
+
+  status.textContent = info.latestVersion ? `up to date (${info.latestVersion})` : 'up to date'
+  button.hidden = true
+  detail.hidden = true
+}
+
+function renderStartup() {
+  const checkbox = byId('startup-enabled')
+  const status = byId('startup-status')
+  const errorBox = byId('startup-error')
+  const info = ui.startup
+  if (!info) {
+    checkbox.disabled = true
+    status.textContent = 'Checking…'
+    return
+  }
+  checkbox.disabled = info.supported === false
+  checkbox.checked = info.enabled === true
+  status.textContent = info.supported === false ? info.error || 'Not supported on this computer.' : info.detail || ''
+  if (info.error) showError(errorBox, info.error)
+  else hideError(errorBox)
+}
+
+async function load({ quiet = false } = {}) {
+  try {
+    const data = await api('/api/state')
+    ui.data = data
+    if (ui.accountId !== 'all' && !(data.accounts ?? []).some((account) => account.id === ui.accountId)) {
+      ui.accountId = 'all'
+      localStorage.setItem('zermelo-account', ui.accountId)
+    }
+    render()
+  } catch (error) {
+    if (!quiet) showToast(error.message, 'danger')
   }
 }
 
 async function loadUpdate() {
-  const errorBox = byId('update-error')
-  hideError(errorBox)
-  ui.updateChecked = false
-  byId('update-check-button').disabled = true
   try {
     ui.update = await api('/api/update')
-    ui.updateChecked = true
-    renderUpdate()
+    ui.updateError = null
   } catch (error) {
     ui.update = null
-    ui.updateChecked = true
-    renderUpdate()
-    byId('update-manual').hidden = false
-    showError(errorBox, error.message)
-  } finally {
-    byId('update-check-button').disabled = false
+    ui.updateError = error.message
   }
+  ui.updateChecked = true
+  renderUpdate()
 }
 
-function lessonRow(lesson, nowSeconds) {
-  const cancelled = lesson.cancelled === true
-  const past = lesson.start < nowSeconds
-
-  const row = el('li', {
-    class: `lesson${cancelled ? ' cancelled' : ''}${past && !cancelled ? ' past' : ''}`,
-  })
-
-  row.append(
-    el('div', { class: 'time' }, [
-      el('span', { text: formatClock(lesson.start) }),
-      el('span', { text: formatClock(lesson.end) }),
-    ]),
-  )
-
-  const line = el('div', { class: 'line' }, [el('span', { class: 'subject', text: lesson.subject })])
-  if (cancelled) line.append(el('span', { class: 'chip danger', text: 'Cancelled' }))
-  else if (lesson.type === 'exam') line.append(el('span', { class: 'chip', text: 'Exam' }))
-  else if (lesson.optional) line.append(el('span', { class: 'chip', text: 'Optional' }))
-
-  const body = el('div', { class: 'body' }, [line])
-  const details = [lesson.teachers.join(', '), lesson.locations.join(' / '), lesson.groups.join(', ')]
-    .filter(Boolean)
-    .join(' · ')
-  if (details) body.append(el('p', { class: 'detail', text: details }))
-
-  if (cancelled) {
-    const reason = lesson.changeDescription ?? lesson.schedulerRemark
-    if (reason) body.append(el('p', { class: 'reason', text: reason }))
-  }
-
-  row.append(body)
-  return row
-}
-
-function renderSchedule(data) {
-  const container = byId('schedule')
-  container.replaceChildren()
-
-  byId('schedule-note').hidden = !data.connection.connected
-  byId('schedule-range').textContent = data.connection.connected
-    ? `${data.watcher.watchDays} days ahead`
-    : ''
-
-  if (!data.connection.connected) {
-    container.append(emptyState('Connect Zermelo to see your timetable and watch for cancellations and changes.'))
-    return
-  }
-  if (data.lastError && data.lessons.length === 0) {
-    container.append(emptyState(data.lastError.message))
-    return
-  }
-
-  const nowSeconds = Math.floor(Date.now() / 1000)
-  const lessons = data.lessons.filter((lesson) => lesson.end >= nowSeconds)
-  if (lessons.length === 0) {
-    container.append(emptyState(`No lessons scheduled in the next ${data.watcher.watchDays} days.`))
-    return
-  }
-
-  const groups = new Map()
-  for (const lesson of lessons) {
-    const key = dayKey(lesson.start)
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(lesson)
-  }
-
-  const today = dayKey(nowSeconds)
-  const tomorrow = dayKey(nowSeconds + 86_400)
-
-  for (const [key, items] of groups) {
-    const prefix = key === today ? 'Today · ' : key === tomorrow ? 'Tomorrow · ' : ''
-    const heading = el('h3', { text: `${prefix}${formatDay(items[0].start)}` })
-    const list = el('ul', { class: 'lessons' }, items.map((lesson) => lessonRow(lesson, nowSeconds)))
-    container.append(el('div', { class: 'day' }, [heading, list]))
-  }
-}
-
-function renderHistory(data) {
-  const list = byId('history')
-  list.replaceChildren()
-
-  if (data.alerts.length === 0) {
-    list.append(
-              el('li', {
-          class: 'empty',
-          text: data.connection.connected
-            ? 'No warnings yet. Cancellations, changes and removals appear here the moment Zermelo reports one.'
-            : 'Warnings will appear here once Zermelo is connected.',
-        }),
-    )
-    return
-  }
-
-  for (const alert of data.alerts) {
-    const meta = el('p', { class: 'history-meta' }, [
-      el('span', {
-        text: `${formatDay(alert.lesson.start)} · ${formatTimeRange(alert.lesson.start, alert.lesson.end)}`,
-      }),
-      el('span', {
-        class: alert.delivered ? 'chip ok' : 'chip warn',
-        text: alert.delivered ? 'Sent' : 'Not sent',
-      }),
-    ])
-
-    const changes = (alert.events ?? [])
-      .filter((event) => event.text)
-      .map((event) => el('p', { class: 'history-change', text: `${event.label}: ${event.text}` }))
-
-    list.append(
-      el('li', { class: 'history-item' }, [
-        el('span', { class: `dot${alert.delivered ? '' : ' muted'}`, 'aria-hidden': 'true' }),
-        el('div', {}, [
-          el('p', {
-            class: 'history-title',
-            text: alert.title ?? `${alert.lesson.subject} ${alert.lesson.cancelled ? 'cancelled' : 'changed'}`,
-          }),
-          meta,
-          ...changes,
-          alert.error ? el('p', { class: 'history-error', text: alert.error }) : null,
-        ]),
-        el('time', { text: relative(alert.at) }),
-      ]),
-    )
-  }
-}
-
-async function load({ quiet = true } = {}) {
-  if (ui.stopped) return
+async function loadStartup() {
   try {
-    ui.data = await api('/api/state')
-    if (ui.updating) {
-      ui.updating = false
-      ui.update = null
-      ui.updateChecked = false
-      loadUpdate()
-    }
-    render()
+    ui.startup = await api('/api/startup')
   } catch (error) {
-    if (ui.updating) {
-      const pill = byId('status-pill')
-      pill.className = 'pill warn'
-      pill.textContent = 'Updating…'
-      return
-    }
-    if (!quiet) showToast(error.message, 'danger')
-    const pill = byId('status-pill')
-    pill.className = 'pill danger'
-    pill.textContent = 'Cannot reach the app'
+    ui.startup = { supported: false, enabled: false, error: error.message }
   }
+  renderStartup()
+}
+
+async function saveSettings(body, message) {
+  const result = await api('/api/settings', { method: 'PATCH', body })
+  ui.data = result.state
+  render()
+  if (message) showToast(message)
 }
 
 function wireEvents() {
+  byId('account-select').addEventListener('change', (event) => {
+    ui.accountId = event.target.value
+    localStorage.setItem('zermelo-account', ui.accountId)
+    renderSchedule(ui.data)
+    renderHistory(ui.data)
+  })
+
+  byId('add-account-button').addEventListener('click', () => {
+    ui.showConnectForm = true
+    ui.reconnectId = null
+    byId('account-label').value = ''
+    byId('school').value = ''
+    byId('code').value = ''
+    hideError(byId('connect-error'))
+    renderAccounts(ui.data)
+    renderConnectForm(ui.data)
+    byId('school').focus()
+  })
+
+  byId('connect-cancel').addEventListener('click', () => {
+    ui.showConnectForm = false
+    ui.reconnectId = null
+    byId('code').value = ''
+    hideError(byId('connect-error'))
+    renderAccounts(ui.data)
+    renderConnectForm(ui.data)
+  })
+
   byId('school').addEventListener('input', updatePortalLink)
 
   byId('connect-form').addEventListener('submit', async (event) => {
     event.preventDefault()
     const errorBox = byId('connect-error')
     hideError(errorBox)
-
-    const school = byId('school').value.trim()
-    const code = byId('code').value.trim()
-    if (!school || !code) {
-      showError(errorBox, 'Fill in your school and the link code.')
-      return
+    const body = {
+      school: byId('school').value.trim(),
+      code: byId('code').value.trim(),
     }
+    if (ui.reconnectId) body.accountId = ui.reconnectId
+    else body.label = byId('account-label').value.trim()
 
-    await withBusy(byId('connect-button'), 'Connecting…', async () => {
+    await withBusy(byId('connect-button'), ui.reconnectId ? 'Reconnecting…' : 'Connecting…', async () => {
       try {
-        const result = await api('/api/connect', {
-          method: 'POST',
-          body: { school, code },
-        })
+        const result = await api('/api/accounts', { method: 'POST', body })
         ui.data = result.state
+        ui.accountId = result.accountId
+        localStorage.setItem('zermelo-account', ui.accountId)
         ui.showConnectForm = false
+        ui.reconnectId = null
         byId('code').value = ''
         render()
-
-        if (result.check?.ok === false) {
-          showToast(`Linked, but the first check failed: ${result.check.error}`, 'danger')
-        } else {
-          showToast(`Linked as ${result.state.connection.userName ?? 'Zermelo user'}.`)
-        }
+        showToast(
+          result.check?.ok === false
+            ? `Linked, but the first check failed: ${result.check.error ?? 'unknown error'}`
+            : 'Zermelo account linked.',
+          result.check?.ok === false ? 'danger' : 'info',
+        )
       } catch (error) {
         showError(errorBox, error.message)
       }
     })
   })
 
-  byId('disconnect-button').addEventListener('click', async () => {
-    if (!window.confirm('Disconnect from Zermelo? You need a new link code to reconnect.')) return
-    try {
-      const result = await api('/api/disconnect', { method: 'POST' })
-      ui.data = result.state
-      ui.showConnectForm = false
-      render()
-      showToast('Disconnected from Zermelo.')
-    } catch (error) {
-      showToast(error.message, 'danger')
-    }
+  byId('add-target-button').addEventListener('click', () => {
+    const target = newTarget()
+    byId('targets-list').append(targetNode(target, ui.data?.accounts ?? []))
+    ui.targetsDirty = true
+    byId('targets-empty').hidden = true
   })
 
-  byId('reconnect-button').addEventListener('click', () => {
-    const schoolField = byId('school')
-    if (!schoolField.value.trim() && ui.data?.connection?.school) schoolField.value = ui.data.connection.school
-    ui.showConnectForm = true
-    render()
-    byId('code').focus()
-  })
-
-  const notifyForm = byId('notify-form')
-  for (const type of ['input', 'change']) {
-    notifyForm.addEventListener(type, () => {
-      ui.notifyDirty = true
-    })
-  }
-
-  notifyForm.addEventListener('submit', async (event) => {
+  byId('targets-form').addEventListener('submit', async (event) => {
     event.preventDefault()
-    const errorBox = byId('notify-error')
+    const errorBox = byId('targets-error')
     hideError(errorBox)
-
-    try {
-      const result = await api('/api/settings', {
-        method: 'PATCH',
-        body: {
-          notifications: {
-            enabled: byId('notify-enabled').checked,
-            topic: byId('notify-topic').value.trim(),
-            baseUrl: byId('notify-server').value.trim(),
-            events: Object.fromEntries(EVENT_KINDS.map((kind) => [kind, byId(`event-${kind}`).checked])),
-          },
-          watcher: { includeStudyHours: byId('watch-study').checked },
-        },
-      })
-      ui.data = result.state
-      ui.notifyDirty = false
-      render()
-      showToast('Push settings saved.')
-    } catch (error) {
-      showError(errorBox, error.message)
-    }
+    const targets = [...byId('targets-list').querySelectorAll('[data-target]')].map(collectTarget)
+    await withBusy(byId('save-targets-button'), 'Saving…', async () => {
+      try {
+        const result = await api('/api/settings', {
+          method: 'PATCH',
+          body: { notifications: { targets } },
+        })
+        ui.data = result.state
+        ui.targetsDirty = false
+        render()
+        showToast('Push destinations saved.')
+      } catch (error) {
+        showError(errorBox, error.message)
+      }
+    })
   })
-
-  byId('notify-topic').addEventListener('input', updateNtfyLink)
-  byId('notify-server').addEventListener('input', updateNtfyLink)
 
   byId('poll-interval').addEventListener('change', async (event) => {
-    const seconds = Number(event.target.value)
     try {
-      const result = await api('/api/settings', {
-        method: 'PATCH',
-        body: { watcher: { pollSeconds: seconds } },
-      })
-      ui.data = result.state
-      render()
-      showToast(`Checks now run every ${pollLabel(seconds)}.`)
+      await saveSettings({ watcher: { pollSeconds: Number(event.target.value) } }, 'Check interval saved.')
     } catch (error) {
       showToast(error.message, 'danger')
-      if (ui.data) byId('poll-interval').value = String(ui.data.watcher.pollSeconds)
     }
   })
 
-  byId('generate-topic').addEventListener('click', () => {
-    const bytes = new Uint32Array(1)
-    if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
-    else bytes[0] = Math.floor(Math.random() * 2 ** 32)
-    byId('notify-topic').value = `zermelo-alert-${bytes[0].toString(36).padStart(7, '0').slice(0, 7)}`
-    ui.notifyDirty = true
-    byId('notify-topic').focus()
+  byId('watch-study').addEventListener('change', async (event) => {
+    try {
+      await saveSettings(
+        { watcher: { includeStudyHours: event.target.checked } },
+        event.target.checked ? 'Watching self-study and choice hours.' : 'Self-study and choice hours ignored.',
+      )
+    } catch (error) {
+      showToast(error.message, 'danger')
+    }
   })
 
-  byId('test-button').addEventListener('click', async () => {
-    const errorBox = byId('notify-error')
-    hideError(errorBox)
-    await withBusy(byId('test-button'), 'Sending…', async () => {
-      try {
-        await api('/api/test-notification', {
-          method: 'POST',
-          body: {
-            topic: byId('notify-topic').value.trim(),
-            baseUrl: byId('notify-server').value.trim(),
-          },
-        })
-        showToast('Test warning sent. Check your phone.')
-      } catch (error) {
-        showError(errorBox, error.message)
-      }
-    })
+  byId('digest-enabled').addEventListener('change', async () => {
+    try {
+      await saveSettings(
+        { digest: { enabled: byId('digest-enabled').checked, time: byId('digest-time').value || '07:30' } },
+        byId('digest-enabled').checked ? 'Daily summary on.' : 'Daily summary off.',
+      )
+    } catch (error) {
+      showToast(error.message, 'danger')
+    }
   })
 
-  byId('check-button').addEventListener('click', async () => {
-    await withBusy(byId('check-button'), 'Checking…', async () => {
+  byId('digest-time').addEventListener('change', async () => {
+    try {
+      await saveSettings({
+        digest: { enabled: byId('digest-enabled').checked, time: byId('digest-time').value || '07:30' },
+      })
+    } catch (error) {
+      showToast(error.message, 'danger')
+    }
+  })
+
+  byId('check-button').addEventListener('click', () =>
+    withBusy(byId('check-button'), 'Checking…', async () => {
       try {
         const result = await api('/api/check', { method: 'POST' })
         if (result.state) {
@@ -671,16 +1025,17 @@ function wireEvents() {
           render()
         }
         if (result.ok) {
-          const count = result.alerts ?? 0
-          showToast(count === 0 ? 'Checked. No new updates.' : `Checked. ${count} update${count === 1 ? '' : 's'} found.`)
+          showToast(
+            result.alerts === 0 ? 'Checked. No new updates.' : `Checked. ${result.alerts} update${result.alerts === 1 ? '' : 's'} found.`,
+          )
         } else {
           showToast(result.error ?? 'The check failed.', 'danger')
         }
       } catch (error) {
         showToast(error.message, 'danger')
       }
-    })
-  })
+    }),
+  )
 
   byId('update-check-button').addEventListener('click', () => {
     if (!ui.updating) loadUpdate()
@@ -709,11 +1064,28 @@ function wireEvents() {
     })
   })
 
+  byId('startup-enabled').addEventListener('change', async () => {
+    const checkbox = byId('startup-enabled')
+    const wanted = checkbox.checked
+    checkbox.disabled = true
+    try {
+      const result = await api('/api/startup', { method: 'POST', body: { enabled: wanted } })
+      ui.startup = result
+      renderStartup()
+      if (result.error) showToast(result.error, 'danger')
+      else showToast(wanted ? 'Zermelo Alert will start when you sign in.' : 'Start at login turned off.')
+    } catch (error) {
+      checkbox.checked = !wanted
+      showToast(error.message, 'danger')
+    } finally {
+      checkbox.disabled = false
+    }
+  })
+
   byId('stop-button').addEventListener('click', async () => {
     if (!window.confirm('Stop Zermelo Alert? Warnings pause until you start it again.')) return
     try {
       await api('/api/stop', { method: 'POST' })
-      ui.stopped = true
       const pill = byId('status-pill')
       pill.className = 'pill'
       pill.textContent = 'Stopped'
@@ -728,13 +1100,10 @@ function wireEvents() {
   })
 }
 
-for (const seconds of POLL_OPTIONS) {
-  byId('poll-interval').append(el('option', { value: String(seconds), text: pollLabel(seconds) }))
-}
-
 wireEvents()
 load({ quiet: false })
 loadUpdate()
+loadStartup()
 setInterval(() => {
   if (document.visibilityState === 'visible') load()
 }, REFRESH_MS)

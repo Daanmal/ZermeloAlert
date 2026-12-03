@@ -32,28 +32,32 @@
             <p class="tagline">Push warnings when a lesson is cancelled, changed or removed</p>
           </div>
         </div>
-        <div id="status-pill" class="pill" role="status" aria-live="polite">Loading…</div>
+        <div class="topbar-actions">
+          <label class="account-picker" id="account-picker" hidden>
+            <span>Timetable</span>
+            <select id="account-select"></select>
+          </label>
+          <div id="status-pill" class="pill" role="status" aria-live="polite">Loading…</div>
+        </div>
       </div>
     </header>
 
     <main class="layout">
       <div class="column side">
-        <section class="card" aria-labelledby="connection-title">
+        <section class="card" aria-labelledby="accounts-title">
           <div class="card-head">
-            <h2 id="connection-title">Zermelo connection</h2>
+            <h2 id="accounts-title">Zermelo accounts</h2>
+            <button class="btn subtle small" type="button" id="add-account-button">Add</button>
           </div>
 
-          <div id="connection-connected" hidden>
-            <p class="who" id="connection-who"></p>
-            <p class="meta" id="connection-meta"></p>
-            <p class="hint warn" id="connection-expiring" hidden></p>
-            <div class="connection-actions">
-              <button class="btn subtle" id="disconnect-button" type="button">Disconnect</button>
-              <button class="btn subtle" id="reconnect-button" type="button">Use a new link code</button>
-            </div>
-          </div>
+          <div id="accounts-list" class="stack"></div>
+          <p class="hint" id="accounts-empty">No timetable linked yet. Add your Zermelo account below.</p>
 
-          <form id="connect-form" class="stack">
+          <form id="connect-form" class="stack" hidden>
+            <label class="field">
+              <span>Name (optional)</span>
+              <input id="account-label" type="text" autocomplete="off" maxlength="40" placeholder="Sam" />
+            </label>
             <label class="field">
               <span>School</span>
               <span class="input-suffix">
@@ -69,7 +73,6 @@
                 <span class="suffix">.zportal.nl</span>
               </span>
             </label>
-
             <label class="field">
               <span>Link code</span>
               <input
@@ -83,81 +86,34 @@
                 required
               />
             </label>
-
             <p class="hint">
               In the Zermelo portal open <strong>Koppelingen → Koppel App</strong>.
               <a id="portal-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the portal</a>
               The code stays valid for about a year.
             </p>
-
-            <button class="btn primary" type="submit" id="connect-button">Connect Zermelo</button>
+            <div class="actions">
+              <button class="btn primary" type="submit" id="connect-button">Connect Zermelo</button>
+              <button class="btn subtle" type="button" id="connect-cancel">Cancel</button>
+            </div>
             <p class="error" id="connect-error" role="alert" hidden></p>
           </form>
         </section>
 
-        <section class="card" aria-labelledby="notify-title">
+        <section class="card" aria-labelledby="targets-title">
           <div class="card-head">
-            <h2 id="notify-title">Push warnings</h2>
+            <h2 id="targets-title">Push destinations</h2>
+            <button class="btn subtle small" type="button" id="add-target-button">Add</button>
           </div>
 
-          <form id="notify-form" class="stack">
-            <label class="switch">
-              <input type="checkbox" id="notify-enabled" />
-              <span class="switch-track" aria-hidden="true"></span>
-              <span>Send push warnings</span>
-            </label>
-
-            <fieldset class="events">
-              <legend>Warn me about</legend>
-              <label class="check"><input type="checkbox" id="event-cancelled" /> Cancelled lessons</label>
-              <label class="check"><input type="checkbox" id="event-removed" /> Removed lessons</label>
-              <label class="check"><input type="checkbox" id="event-time" /> Time changes</label>
-              <label class="check"><input type="checkbox" id="event-room" /> Room changes</label>
-              <label class="check"><input type="checkbox" id="event-teacher" /> Teacher changes</label>
-              <label class="check"><input type="checkbox" id="event-group" /> Group changes</label>
-            </fieldset>
-
-            <fieldset class="events">
-              <legend>Also watch</legend>
-              <label class="check"><input type="checkbox" id="watch-study" /> Self-study and choice hours</label>
-            </fieldset>
-            <p class="hint">
-              Study periods and elective hours that Zermelo lists as an activity or optional lesson. Untick this
-              to watch only regular lessons and exams.
+          <form id="targets-form" class="stack">
+            <div id="targets-list" class="stack"></div>
+            <p class="hint" id="targets-empty">
+              No destination yet. Add an ntfy topic for your phone, or one for a parent.
             </p>
-
-            <label class="field">
-              <span>ntfy topic</span>
-              <span class="input-row">
-                <input
-                  id="notify-topic"
-                  type="text"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="zermelo-alert-4f8c1a"
-                />
-                <button class="btn subtle" type="button" id="generate-topic">Generate</button>
-              </span>
-            </label>
-
-            <details class="advanced">
-              <summary>Advanced</summary>
-              <label class="field">
-                <span>ntfy server</span>
-                <input id="notify-server" type="url" placeholder="https://ntfy.sh" />
-              </label>
-            </details>
-
-            <p class="hint">
-              Subscribe to your topic in the ntfy app on your phone (or the web app).
-              <a id="ntfy-link" href="https://docs.ntfy.sh/" target="_blank" rel="noopener noreferrer">How ntfy works</a>
-            </p>
-
             <div class="actions">
-              <button class="btn primary" type="submit">Save</button>
-              <button class="btn" type="button" id="test-button">Send test</button>
+              <button class="btn primary" type="submit" id="save-targets-button">Save destinations</button>
             </div>
-            <p class="error" id="notify-error" role="alert" hidden></p>
+            <p class="error" id="targets-error" role="alert" hidden></p>
           </form>
         </section>
 
@@ -182,6 +138,11 @@
           </dl>
 
           <div class="stack">
+            <label class="switch">
+              <input type="checkbox" id="watch-study" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span>Watch self-study and choice hours</span>
+            </label>
             <label class="field">
               <span>Check every</span>
               <select id="poll-interval"></select>
@@ -199,6 +160,26 @@
             </div>
           </div>
           <p class="error" id="watch-error" role="alert" hidden></p>
+        </section>
+
+        <section class="card" aria-labelledby="digest-title">
+          <div class="card-head">
+            <h2 id="digest-title">Daily summary</h2>
+          </div>
+          <form id="digest-form" class="stack">
+            <label class="switch">
+              <input type="checkbox" id="digest-enabled" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span>Send a summary at the start of the day</span>
+            </label>
+            <label class="field">
+              <span>Send at</span>
+              <input id="digest-time" type="time" step="60" />
+            </label>
+            <p class="hint">Every enabled destination that watches at least one account gets it, in its own language.</p>
+            <p class="meta" id="digest-status"></p>
+            <p class="error" id="digest-error" role="alert" hidden></p>
+          </form>
         </section>
 
         <section class="card" aria-labelledby="app-title">
@@ -226,6 +207,16 @@
             >.
           </p>
           <p class="error" id="update-error" role="alert" hidden></p>
+
+          <div class="startup-block">
+            <label class="switch">
+              <input type="checkbox" id="startup-enabled" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span>Start Zermelo Alert when I sign in</span>
+            </label>
+            <p class="meta" id="startup-status"></p>
+            <p class="error" id="startup-error" role="alert" hidden></p>
+          </div>
         </section>
       </div>
 

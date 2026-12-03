@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 
-import { DEFAULT_EVENTS, MAX_ALERTS, clampPollSeconds, normalizeEvents } from './store.js'
+import { DEFAULT_EVENTS, EVENT_KINDS, MAX_ALERTS, clampPollSeconds, normalizeEvents } from './store.js'
 import { ALERTABLE_TYPES, isStudyOrChoice, normalizeAppointments, withLiveChoiceHours } from './lessons.js'
-import { buildLessonAlert } from './notifier.js'
+import { buildLessonAlert, describeEvents, isQuietHours } from './notifier.js'
+import { formatClock, formatDateKey } from './format.js'
 import { ZermeloError } from './zermelo.js'
 
 /** A lesson that started longer ago than this is no longer worth a warning. */
@@ -14,7 +15,10 @@ const PRUNE_SECONDS = 3 * 24 * 60 * 60
 /** A mass disappearance is confirmed on the next check before it is announced. */
 const MASS_REMOVAL_THRESHOLD = 5
 
-const EVENT_ORDER = ['cancelled', 'removed', 'time', 'room', 'teacher', 'group']
+/** Do not retry a failed digest more often than this. */
+const DIGEST_RETRY_MS = 10 * 60 * 1000
+
+const EVENT_ORDER = ['cancelled', 'removed', 'added', 'time', 'room', 'teacher', 'group', 'content']
 const EVENT_RANK = new Map(EVENT_ORDER.map((kind, index) => [kind, index]))
 
 export function isAlertableLesson(lesson, nowSeconds, includeStudyHours = true) {
@@ -45,7 +49,7 @@ function sameTime(left, right) {
 }
 
 /** What changed between the previous poll and this one. */
-function diffEvents(earlier, lesson, nowSeconds) {
+function diffEvents(earlier, lesson, nowSeconds, { fields = true, content = true } = {}) {
   if (lesson.cancelled) {
     return earlier.cancelled ? [] : [{ kind: 'cancelled', since: nowSeconds }]
   }
@@ -53,6 +57,7 @@ function diffEvents(earlier, lesson, nowSeconds) {
   if (earlier.cancelled) return []
 
   const events = []
+  if (!fields) return events
   if (!sameTime(earlier, lesson)) {
     events.push({
       kind: 'time',
@@ -70,6 +75,12 @@ function diffEvents(earlier, lesson, nowSeconds) {
   if (!listEquals(earlier.groups, lesson.groups)) {
     events.push({ kind: 'group', since: nowSeconds, from: earlier.groups, to: lesson.groups })
   }
+  if (!content) return events
+  const earlierContent = typeof earlier.content === 'string' ? earlier.content : null
+  const lessonContent = typeof lesson.content === 'string' ? lesson.content : null
+  if (earlierContent !== lessonContent) {
+    events.push({ kind: 'content', since: nowSeconds, from: earlierContent, to: lessonContent })
+  }
   return events
 }
 
@@ -79,8 +90,9 @@ function diffEvents(earlier, lesson, nowSeconds) {
  * full old → new story.
  */
 function isNoopEvent(event) {
-  if (event.kind === 'cancelled' || event.kind === 'removed') return false
+  if (event.kind === 'cancelled' || event.kind === 'removed' || event.kind === 'added') return false
   if (event.kind === 'time') return sameTime(event.from, event.to)
+  if (event.kind === 'content') return (event.from ?? null) === (event.to ?? null)
   return listEquals(event.from, event.to)
 }
 
@@ -118,36 +130,136 @@ function lessonSnapshot(lesson) {
     cancelled: lesson.cancelled === true,
     changeDescription: lesson.changeDescription ?? null,
     schedulerRemark: lesson.schedulerRemark ?? null,
+    content: lesson.content ?? null,
   }
+}
+
+function targetPlan(targets) {
+  if (!Array.isArray(targets)) return []
+  const seen = new Set()
+  const plan = []
+  for (const target of targets) {
+    if (!target || typeof target !== 'object') continue
+    const id = typeof target.id === 'string' ? target.id : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    plan.push({ id, events: normalizeEvents(target.events) })
+  }
+  return plan
+}
+
+function wantsKind(targets, kind) {
+  if (targets.length === 0) return true
+  return targets.some((target) => target.events[kind] === true)
+}
+
+function targetQueues(earlier, targets) {
+  const queues = {}
+  const prior = earlier?.pendingByTarget
+  const globalPending = Array.isArray(earlier?.pending) ? earlier.pending : []
+
+  for (const target of targets) {
+    let queue = Array.isArray(prior?.[target.id]) ? [...prior[target.id]] : []
+    // Records written before v2 had one pending list. Adopt it into every
+    // destination that now exists instead of losing an undelivered warning.
+    if (!prior && globalPending.length > 0) queue = mergeEvents(queue, globalPending)
+    queues[target.id] = queue.filter((event) => target.events[event?.kind] === true)
+  }
+
+  let global = []
+  if (targets.length === 0) {
+    global = mergeEvents([], globalPending)
+    if (!prior && globalPending.length === 0 && earlier?.pendingByTarget) {
+      global = mergeEvents([], Object.values(earlier.pendingByTarget).flat())
+    }
+  }
+  return { queues, global }
+}
+
+function addEvents(queues, global, targets, events) {
+  if (!Array.isArray(events) || events.length === 0) return { queues, global }
+  if (targets.length === 0) {
+    return { queues, global: mergeEvents(global, events.filter((event) => wantsKind(targets, event.kind))) }
+  }
+  for (const target of targets) {
+    const fresh = events.filter((event) => target.events[event?.kind] === true)
+    if (fresh.length > 0) queues[target.id] = mergeEvents(queues[target.id] ?? [], fresh)
+  }
+  return { queues, global }
+}
+
+function unionOf(queues) {
+  const byKind = new Map()
+  for (const list of Object.values(queues)) {
+    for (const event of list) {
+      if (event?.kind) byKind.set(event.kind, event)
+    }
+  }
+  return [...byKind.values()]
+}
+
+function queuesWithEvents(queues) {
+  const result = {}
+  for (const [id, events] of Object.entries(queues)) {
+    if (Array.isArray(events) && events.length > 0) result[id] = [...events]
+  }
+  return result
+}
+
+function hasQueues(record) {
+  const queues = record?.pendingByTarget
+  if (!queues || typeof queues !== 'object') return false
+  return Object.values(queues).some((events) => Array.isArray(events) && events.length > 0)
+}
+
+function anyPending(record) {
+  return hasQueues(record) || (Array.isArray(record?.pending) && record.pending.length > 0)
+}
+
+function clearQueues(record) {
+  record.pendingByTarget = {}
+  record.pending = []
+  record.batchId = null
 }
 
 /**
  * Works out which lessons newly changed or were cancelled.
  *
- * `previous` holds what we already knew per appointment and `pending` holds
- * changes that still have to be delivered. `baseline` is false until the first
- * successful check after connecting: that check records the timetable without
- * warning about anything that was already true. Anything detected but not yet
- * sent stays in `pending`, so a failed push is retried and a restart does not
- * forget it.
+ * `previous` holds what we already knew per appointment and `pendingByTarget`
+ * holds changes that still have to be delivered to each destination. `baseline`
+ * is false until the first successful check after connecting: that check
+ * records the timetable without warning about anything that was already true.
+ * Anything detected but not yet sent stays queued per destination, so one failed
+ * or quiet destination does not repeat a warning on the destinations that
+ * already received it.
  */
 export function planAlerts({
   lessons,
   previous = {},
   baseline = false,
   nowSeconds,
-  enabled = DEFAULT_EVENTS,
+  targets = [],
+  enabled = null,
   includeStudyHours = true,
 }) {
   const alerts = []
   const next = {}
+  let targetList = targetPlan(targets)
+  // Older callers passed one `enabled` switch set instead of destinations.
+  if (targetList.length === 0 && enabled && typeof enabled === 'object') {
+    targetList = [{ id: 'default', events: normalizeEvents(enabled) }]
+  }
 
   for (const lesson of lessons) {
     const earlier = previous[lesson.key]
-    const earlierPending = Array.isArray(earlier?.pending) ? earlier.pending : []
+    const earlierQueues = earlier?.pendingByTarget ?? {}
     // A returned lesson must not reuse the batch of a removal that never went out.
     const hadRemoval =
-      earlier?.removed === true || earlierPending.some((event) => event.kind === 'removed')
+      earlier?.removed === true ||
+      (Array.isArray(earlier?.pending) && earlier.pending.some((event) => event.kind === 'removed')) ||
+      Object.values(earlierQueues).some(
+        (queue) => Array.isArray(queue) && queue.some((event) => event.kind === 'removed'),
+      )
     const record = {
       cancelled: lesson.cancelled === true,
       removed: false,
@@ -157,48 +269,81 @@ export function planAlerts({
       locations: lesson.locations ?? [],
       teachers: lesson.teachers ?? [],
       groups: lesson.groups ?? [],
+      content: lesson.content ?? null,
       snapshot: lessonSnapshot(lesson),
       firstSeen: earlier?.firstSeen ?? nowSeconds,
       lastSeen: nowSeconds,
-      pending: earlierPending.filter((event) => event.kind !== 'removed'),
+      pending: [],
+      pendingByTarget: {},
       // A batch keeps its identity through merges and retries; a new batch gets a new id.
       batchId: hadRemoval ? null : earlier?.batchId ?? null,
     }
 
+    let { queues, global } = targetQueues(earlier, targetList)
+
     // Records written by an older version have no field values yet. Adopt them
-    // quietly instead of announcing every room and teacher as "changed".
-    const comparable = Boolean(
+    // quietly instead of announcing every room, teacher and content as changed;
+    // a cancellation is still a cancellation, so that is always compared.
+    const fieldsComparable = Boolean(
       earlier &&
         Array.isArray(earlier.locations) &&
         Array.isArray(earlier.teachers) &&
         Array.isArray(earlier.groups),
     )
+    const contentComparable = Boolean(earlier && Object.hasOwn(earlier, 'content'))
 
-    if (comparable) {
-      record.pending = mergeEvents(record.pending, diffEvents(earlier, lesson, nowSeconds))
-    } else if (!earlier && baseline && lesson.cancelled) {
-      record.pending = mergeEvents(record.pending, [{ kind: 'cancelled', since: nowSeconds }])
+    if (earlier) {
+      ;({ queues, global } = addEvents(
+        queues,
+        global,
+        targetList,
+        diffEvents(earlier, lesson, nowSeconds, {
+          fields: fieldsComparable,
+          content: contentComparable,
+        }),
+      ))
+    } else if (baseline && lesson.cancelled) {
+      ;({ queues, global } = addEvents(queues, global, targetList, [{ kind: 'cancelled', since: nowSeconds }]))
+    } else if (!earlier && baseline && lesson.valid !== false) {
+      // A lesson that was not on the timetable before is a substitution or a
+      // free hour that became a lesson. It is announced once, like a change.
+      ;({ queues, global } = addEvents(queues, global, targetList, [{ kind: 'added', since: nowSeconds }]))
     }
 
-    // A cancellation supersedes changes; a restored lesson drops a stale cancellation.
-    record.pending = record.pending.filter((event) =>
-      lesson.cancelled ? event.kind === 'cancelled' : event.kind !== 'cancelled',
-    )
-    // A warning type that is switched off is forgotten, not replayed when it is switched back on.
-    record.pending = record.pending.filter((event) => enabled[event.kind] === true)
-
-    if (record.pending.length > 0) {
-      if (!record.batchId) record.batchId = randomUUID()
-    } else {
-      record.batchId = null
+    // A cancellation supersedes changes; a returned lesson drops a stale
+    // cancellation and the removal that never went out.
+    for (const target of targetList) {
+      queues[target.id] = (queues[target.id] ?? []).filter((event) =>
+        lesson.cancelled
+          ? event.kind === 'cancelled'
+          : event.kind !== 'cancelled' && event.kind !== 'removed',
+      )
+    }
+    if (targetList.length === 0) {
+      global = global.filter((event) =>
+        lesson.cancelled
+          ? event.kind === 'cancelled'
+          : event.kind !== 'cancelled' && event.kind !== 'removed',
+      )
     }
 
-    if (baseline && record.pending.length > 0 && isAlertableLesson(lesson, nowSeconds, includeStudyHours)) {
-      const events = sortEvents(record.pending)
-      alerts.push({ lesson, events, id: `${lesson.key}@${record.batchId}` })
+    const union = targetList.length > 0 ? unionOf(queues) : global.filter((event) => wantsKind(targetList, event.kind))
+    const pending = union.length > 0
+    record.pendingByTarget = queuesWithEvents(queues)
+    record.pending = union
+    record.batchId = pending ? record.batchId ?? randomUUID() : null
+
+    if (baseline && pending && isAlertableLesson(lesson, nowSeconds, includeStudyHours)) {
+      const alertEvents = sortEvents(union)
+      alerts.push({
+        lesson,
+        events: alertEvents,
+        byTarget: queuesWithEvents(queues),
+        pending: alertEvents,
+        id: `${lesson.key}@${record.batchId}`,
+      })
     } else if (!baseline || !isAlertableLesson(lesson, nowSeconds, includeStudyHours)) {
-      record.pending = []
-      record.batchId = null
+      clearQueues(record)
     }
 
     next[lesson.key] = record
@@ -209,11 +354,14 @@ export function planAlerts({
   for (const [key, earlier] of Object.entries(previous)) {
     if (next[key]) continue
 
+    const { queues, global } = targetQueues(earlier, targetList)
     const record = {
       ...earlier,
       removed: earlier?.removed === true,
       missingAt: typeof earlier?.missingAt === 'number' ? earlier.missingAt : null,
-      pending: Array.isArray(earlier?.pending) ? [...earlier.pending] : [],
+      pending: global,
+      pendingByTarget: queues,
+      batchId: earlier?.batchId ?? null,
     }
 
     if (!record.removed) {
@@ -227,20 +375,21 @@ export function planAlerts({
         // Nothing worth announcing: just remember that this one is gone.
         record.removed = true
         record.missingAt = null
-        record.pending = []
-        record.batchId = null
+        clearQueues(record)
+        vanished.push({ key, record, fresh: false })
+        continue
       } else if (record.missingAt === null) {
         // First time this lesson is missing. A pending change is moot now; the
         // mass check below decides whether to push right away or confirm first.
-        record.pending = []
-        record.batchId = null
+        clearQueues(record)
         vanished.push({ key, record, fresh: true })
         continue
       } else {
         // It was held for confirmation and is still gone: announce it now.
         record.removed = true
-        record.pending = [{ kind: 'removed', since: record.missingAt }]
-        record.batchId = null
+        const added = addEvents(queues, global, targetList, [{ kind: 'removed', since: record.missingAt }])
+        record.pendingByTarget = queuesWithEvents(added.queues)
+        record.pending = targetList.length > 0 ? unionOf(added.queues) : added.global
       }
     }
 
@@ -255,33 +404,47 @@ export function planAlerts({
     if (fresh) {
       if (holdMass) {
         record.missingAt = nowSeconds
-        record.pending = []
-        record.batchId = null
-      } else {
-        record.removed = true
-        record.pending = [{ kind: 'removed', since: nowSeconds }]
-        record.batchId = null
+        clearQueues(record)
+        if (nowSeconds - (record.lastSeen ?? 0) < PRUNE_SECONDS) next[key] = record
+        continue
       }
+      record.removed = true
+      const added = addEvents(record.pendingByTarget, record.pending, targetList, [
+        { kind: 'removed', since: nowSeconds },
+      ])
+      record.pendingByTarget = queuesWithEvents(added.queues)
+      record.pending = targetList.length > 0 ? unionOf(added.queues) : added.global
     }
 
     // A warning type that is switched off is forgotten, not replayed when it is switched back on.
-    record.pending = record.pending.filter((event) => enabled[event.kind] === true)
+    for (const target of targetList) {
+      record.pendingByTarget[target.id] = (record.pendingByTarget[target.id] ?? []).filter(
+        (event) => target.events[event.kind] === true,
+      )
+    }
+    record.pendingByTarget = queuesWithEvents(record.pendingByTarget)
+    record.pending =
+      targetList.length > 0
+        ? unionOf(record.pendingByTarget)
+        : (record.pending ?? []).filter((event) => wantsKind(targetList, event.kind))
+
+    const pending = anyPending(record)
+    record.batchId = pending ? record.batchId ?? randomUUID() : null
     const alertable = Boolean(
       record.snapshot && isAlertableLesson(record.snapshot, nowSeconds, includeStudyHours),
     )
 
-    if (record.pending.length > 0) {
-      if (!record.batchId) record.batchId = randomUUID()
-    } else {
-      record.batchId = null
-    }
-
-    if (baseline && record.pending.length > 0 && alertable) {
-      const events = sortEvents(record.pending)
-      alerts.push({ lesson: record.snapshot, events, id: `${key}@${record.batchId}` })
+    if (baseline && pending && alertable) {
+      const alertEvents = sortEvents(record.pending)
+      alerts.push({
+        lesson: record.snapshot,
+        events: alertEvents,
+        byTarget: queuesWithEvents(record.pendingByTarget),
+        pending: alertEvents,
+        id: `${key}@${record.batchId}`,
+      })
     } else if (!baseline || !alertable) {
-      record.pending = []
-      record.batchId = null
+      clearQueues(record)
     }
 
     // Keep vanished lessons briefly (a moved lesson keeps its instance id).
@@ -291,6 +454,102 @@ export function planAlerts({
   return { alerts, next }
 }
 
+function accountLabel(account) {
+  const label = typeof account?.label === 'string' ? account.label.trim() : ''
+  if (label) return label
+  const connection = account?.connection
+  return connection?.userName?.trim() || connection?.school?.trim() || 'Zermelo'
+}
+
+function targetMatchesAccount(target, accountId) {
+  if (!target || target.enabled !== true) return false
+  return target.accounts === 'all' || (Array.isArray(target.accounts) && target.accounts.includes(accountId))
+}
+
+function targetsForAccount(state, accountId) {
+  return (state.notifications?.targets ?? [])
+    .filter((target) => targetMatchesAccount(target, accountId))
+    .map((target) => ({ id: target.id, events: normalizeEvents(target.events) }))
+}
+
+function digestDate(nowMs, timeZone) {
+  return formatDateKey(Math.floor(nowMs / 1000), timeZone)
+}
+
+function digestClock(nowMs, timeZone) {
+  return formatClock(Math.floor(nowMs / 1000), timeZone)
+}
+
+function digestText(accounts, { nowMs, timeZone, language = 'en' }) {
+  const today = digestDate(nowMs, timeZone)
+  const lines = []
+  const cancelledLines = []
+  let totalLessons = 0
+  let totalCancelled = 0
+
+  for (const account of accounts) {
+    const label = accountLabel(account)
+    const lessons = (account.lessons ?? []).filter(
+      (lesson) => Number.isFinite(lesson.start) && digestDate(lesson.start * 1000, timeZone) === today,
+    )
+    const cancelled = lessons.filter((lesson) => lesson.cancelled === true)
+    totalLessons += lessons.length
+    totalCancelled += cancelled.length
+
+    if (accounts.length > 1) {
+      if (language === 'nl') {
+        lines.push(
+          lessons.length === 0
+            ? `${label}: geen lessen vandaag.`
+            : `${label}: ${lessons.length} ${lessons.length === 1 ? 'les' : 'lessen'}, ${cancelled.length} geannuleerd.`,
+        )
+      } else {
+        lines.push(
+          lessons.length === 0
+            ? `${label}: no lessons today.`
+            : `${label}: ${lessons.length} ${lessons.length === 1 ? 'lesson' : 'lessons'}, ${cancelled.length} cancelled.`,
+        )
+      }
+    }
+
+    for (const lesson of cancelled.slice(0, 8)) {
+      const time = formatClock(lesson.start, timeZone)
+      cancelledLines.push(`${label}: ${lesson.subject || 'Lesson'} ${time}`)
+    }
+  }
+
+  if (accounts.length === 1) {
+    if (language === 'nl') {
+      lines.push(
+        totalLessons === 0
+          ? 'Geen lessen vandaag.'
+          : `Vandaag: ${totalLessons} ${totalLessons === 1 ? 'les' : 'lessen'}, ${totalCancelled} geannuleerd.`,
+      )
+    } else {
+      lines.push(
+        totalLessons === 0
+          ? 'No lessons today.'
+          : `Today: ${totalLessons} ${totalLessons === 1 ? 'lesson' : 'lessons'}, ${totalCancelled} cancelled.`,
+      )
+    }
+  } else if (lines.length === 0) {
+    lines.push(language === 'nl' ? 'Geen lessen vandaag.' : 'No lessons today.')
+  }
+
+  if (cancelledLines.length > 0) {
+    lines.push(`${language === 'nl' ? 'Geannuleerd' : 'Cancelled'}: ${cancelledLines.join(' · ')}`)
+  }
+
+  return {
+    title: language === 'nl' ? 'Zermelo Alert · Dagoverzicht' : 'Zermelo Alert · Today',
+    message: lines.join('\n'),
+  }
+}
+
+/**
+ * One watcher for every account. Each account keeps its own timetable, pending
+ * deliveries and history; the poll interval stays global.
+ */
 export class Watcher {
   #store
   #clientFactory
@@ -300,10 +559,10 @@ export class Watcher {
   #watchDays
   #now
   #logger
-  #inFlight = null
+  #inFlight = new Map()
   #timer = null
-  #generation = 0
-  #lastLiveScheduleError = null
+  #generation = new Map()
+  #lastLiveScheduleError = new Map()
 
   constructor({
     store,
@@ -334,10 +593,14 @@ export class Watcher {
   }
 
   get isChecking() {
-    return this.#inFlight !== null
+    return this.#inFlight.size > 0
   }
 
-  /** Changes how often the timetable is checked, without a restart. */
+  isCheckingAccount(accountId) {
+    return this.#inFlight.has(accountId)
+  }
+
+  /** Changes how often every account is checked, without a restart. */
   setPollSeconds(seconds) {
     const next = clampPollSeconds(seconds)
     if (next * 1000 === this.#pollMs) return this.pollSeconds
@@ -346,22 +609,31 @@ export class Watcher {
     return this.pollSeconds
   }
 
-  /** Makes a running check obsolete, e.g. when the linked account changes. */
-  invalidate() {
-    this.#generation += 1
+  /** Makes a running check obsolete, e.g. when an account is linked or removed. */
+  invalidate(accountId = null) {
+    if (accountId) {
+      this.#generation.set(accountId, (this.#generation.get(accountId) ?? 0) + 1)
+      return
+    }
+    for (const account of this.#store.get().accounts ?? []) {
+      this.#generation.set(account.id, (this.#generation.get(account.id) ?? 0) + 1)
+    }
   }
 
-  /** Waits for a running check to settle. */
-  async drain() {
-    if (this.#inFlight) await this.#inFlight
+  /** Waits for running checks to settle. */
+  async drain(accountId = null) {
+    if (accountId) {
+      const running = this.#inFlight.get(accountId)
+      if (running) await running
+      return
+    }
+    await Promise.all([...this.#inFlight.values()])
   }
 
   #schedule() {
-    // Replace the previous interval: changing the cadence must not leave the
-    // old timer running alongside the new one.
     if (this.#timer) clearInterval(this.#timer)
     this.#timer = setInterval(() => {
-      this.check('interval').catch(() => {})
+      this.checkAll('interval').catch(() => {})
     }, this.#pollMs)
     this.#timer.unref?.()
   }
@@ -369,7 +641,7 @@ export class Watcher {
   start() {
     if (this.#timer) return
     this.#schedule()
-    this.check('startup').catch(() => {})
+    this.checkAll('startup').catch(() => {})
   }
 
   stop() {
@@ -379,16 +651,43 @@ export class Watcher {
     }
   }
 
-  /** Ask for a check. A second call while one runs returns the same promise. */
-  check(reason = 'manual') {
-    if (this.#inFlight) return this.#inFlight
-    this.#inFlight = this.#run(reason).finally(() => {
-      this.#inFlight = null
-    })
-    return this.#inFlight
+  /** Ask for a check of one account, or of every account when no id is given. */
+  check(reason = 'manual', accountId = null) {
+    if (accountId) return this.#checkOne(accountId, reason)
+    return this.checkAll(reason)
   }
 
-  async #refreshIfNeeded(connection, client, nowMs) {
+  async checkAll(reason = 'manual') {
+    const state = this.#store.get()
+    const results = []
+    for (const account of state.accounts ?? []) {
+      results.push(await this.#checkOne(account.id, reason))
+    }
+    const digest = await this.#maybeSendDigest(reason)
+    const summary = {
+      ok: results.every((result) => result.ok !== false),
+      accounts: results,
+      alerts: results.reduce((sum, result) => sum + (result.alerts ?? 0), 0),
+      delivered: results.reduce((sum, result) => sum + (result.delivered ?? 0), 0),
+      digest,
+    }
+    // A one-account install keeps the familiar flat result (`ok`, `error`,
+    // `stale`), which the dashboard and older callers read directly.
+    if (results.length === 1) return { ...results[0], ...summary }
+    return summary
+  }
+
+  #checkOne(accountId, reason) {
+    if (this.#inFlight.has(accountId)) return this.#inFlight.get(accountId)
+    const running = this.#run(accountId, reason).finally(() => {
+      this.#inFlight.delete(accountId)
+    })
+    this.#inFlight.set(accountId, running)
+    return running
+  }
+
+  async #refreshIfNeeded(account, client, nowMs) {
+    const connection = account.connection
     if (!connection.expiresAt) return
     const expiresIn = connection.expiresAt - Math.floor(nowMs / 1000)
     if (expiresIn > 120) return
@@ -406,57 +705,56 @@ export class Watcher {
     this.#store.save()
   }
 
-  async #run(reason) {
+  async #run(accountId, reason) {
     const state = this.#store.get()
-    const connection = state.connection
-    if (!connection?.accessToken) return { ok: false, skipped: true, error: 'Not connected to Zermelo.' }
+    const account = (state.accounts ?? []).find((entry) => entry.id === accountId)
+    if (!account?.connection?.accessToken) return { ok: false, skipped: true, accountId }
 
-    const generation = this.#generation
+    const generation = this.#generation.get(accountId) ?? 0
     const nowMs = this.#now()
     const nowSeconds = Math.floor(nowMs / 1000)
 
     try {
-      const client = this.#clientFactory(connection)
-      await this.#refreshIfNeeded(connection, client, nowMs)
-      if (generation !== this.#generation) return { ok: false, stale: true }
+      const client = this.#clientFactory(account.connection)
+      await this.#refreshIfNeeded(account, client, nowMs)
+      if (generation !== (this.#generation.get(accountId) ?? 0)) return { ok: false, stale: true, accountId }
 
       const from = nowMs - 12 * 60 * 60 * 1000
       const to = nowMs + this.#watchDays * 24 * 60 * 60 * 1000
       const appointments = await client.getAppointments({
-        token: connection.accessToken,
-        userCode: connection.userCode || '~me',
+        token: account.connection.accessToken,
+        userCode: account.connection.userCode || '~me',
         from,
         to,
       })
 
-      if (generation !== this.#generation) return { ok: false, stale: true }
+      if (generation !== (this.#generation.get(accountId) ?? 0)) return { ok: false, stale: true, accountId }
 
       // Choice hours and self-study only exist on the live schedule. Without
       // them the dashboard shows an incomplete timetable.
       let liveAppointments = []
       if (
-        connection.userCode &&
-        connection.isStudent !== false &&
+        account.connection.userCode &&
+        account.connection.isStudent !== false &&
         typeof client.getLiveschedule === 'function'
       ) {
         try {
           liveAppointments = await client.getLiveschedule({
-            token: connection.accessToken,
-            userCode: connection.userCode,
+            token: account.connection.accessToken,
+            userCode: account.connection.userCode,
             from,
             to,
           })
-          this.#lastLiveScheduleError = null
+          this.#lastLiveScheduleError.delete(accountId)
         } catch (error) {
           const message = error?.message ?? 'Could not read the live schedule.'
-          // Warn once per distinct problem instead of on every poll.
-          if (message !== this.#lastLiveScheduleError) {
-            this.#lastLiveScheduleError = message
-            this.#logger.warn?.(`[zermelo-alert] choice hours unavailable: ${message}`)
+          if (this.#lastLiveScheduleError.get(accountId) !== message) {
+            this.#lastLiveScheduleError.set(accountId, message)
+            this.#logger.warn?.(`[zermelo-alert] ${accountLabel(account)}: choice hours unavailable: ${message}`)
           }
         }
 
-        if (generation !== this.#generation) return { ok: false, stale: true }
+        if (generation !== (this.#generation.get(accountId) ?? 0)) return { ok: false, stale: true, accountId }
       }
 
       const lessons = normalizeAppointments(withLiveChoiceHours(appointments, liveAppointments))
@@ -466,140 +764,313 @@ export class Watcher {
         )
       }
 
-      const baseline = typeof state.baselineAt === 'number'
+      const baseline = typeof account.baselineAt === 'number'
+      const targets = targetsForAccount(state, accountId)
       const { alerts, next } = planAlerts({
         lessons,
-        previous: state.appointments ?? {},
+        previous: account.appointments ?? {},
         baseline,
         nowSeconds,
-        enabled: normalizeEvents(state.notifications.events, DEFAULT_EVENTS),
+        targets,
         includeStudyHours: state.watcher?.includeStudyHours !== false,
       })
 
-      state.appointments = next
-      state.lessons = lessons
-      state.lastCheckAt = nowMs
-      state.lastError = null
-      if (!baseline) state.baselineAt = nowMs
+      account.appointments = next
+      account.lessons = lessons
+      account.lastCheckAt = nowMs
+      account.lastError = null
+      if (!baseline) account.baselineAt = nowMs
       this.#store.save()
 
       let delivered = 0
       for (const alert of alerts) {
-        if (generation !== this.#generation) return { ok: false, stale: true }
-        if (await this.#deliver(alert, state, nowMs)) delivered += 1
+        if (generation !== (this.#generation.get(accountId) ?? 0)) {
+          return { ok: false, stale: true, accountId }
+        }
+        delivered += await this.#deliver(account, alert, state, nowMs)
       }
 
-      return { ok: true, reason, alerts: alerts.length, delivered }
+      return { ok: true, reason, accountId, alerts: alerts.length, delivered }
     } catch (error) {
-      if (generation !== this.#generation) return { ok: false, stale: true }
+      if (generation !== (this.#generation.get(accountId) ?? 0)) return { ok: false, stale: true, accountId }
       const message = error?.message ?? 'Zermelo check failed.'
-      state.lastError = { at: nowMs, message, details: error?.details ?? null }
+      account.lastError = { at: nowMs, message, details: error?.details ?? null }
       this.#store.save()
-      this.#logger.warn?.(`[zermelo-alert] ${message}`)
-      return { ok: false, reason, error: message, details: error?.details ?? null }
+      this.#logger.warn?.(`[zermelo-alert] ${accountLabel(account)}: ${message}`)
+      return { ok: false, reason, accountId, error: message, details: error?.details ?? null }
     }
   }
 
-  async #deliver(alert, state, nowMs) {
-    const { lesson, events, id } = alert
-    const notifications = state.notifications ?? {}
-    const record = state.appointments?.[lesson.key]
+  async #deliver(account, alert, state, nowMs) {
+    const { lesson, events } = alert
+    const record = account.appointments?.[lesson.key]
+    const targets = (state.notifications?.targets ?? []).filter((target) => targetMatchesAccount(target, account.id))
+    const byTarget = alert.byTarget && typeof alert.byTarget === 'object' ? alert.byTarget : {}
+    const historyEvents =
+      Array.isArray(alert.events) && alert.events.length > 0
+        ? alert.events
+        : Array.isArray(events)
+          ? events
+          : []
+    const historyAccountLabel = (state.accounts ?? []).length > 1 ? accountLabel(account) : null
+    // History is one row for the whole change, not one row per destination. It
+    // therefore shows the union of the events and a stable title, even when two
+    // destinations filter different kinds or use different languages.
+    const historyTitle = buildLessonAlert(lesson, historyEvents, {
+      timeZone: this.#timeZone,
+      language: 'en',
+      template: 'detailed',
+      accountLabel: historyAccountLabel,
+    }).title
+    let delivered = 0
 
-    // A switch may have been turned off while this check was fetching or while
-    // an earlier alert was being sent: never push a kind that is now off.
-    const enabled = normalizeEvents(notifications.events, DEFAULT_EVENTS)
-    const deliverable = events.filter((event) => enabled[event.kind] === true)
-
-    // The study-hours switch may have been turned off while this check ran.
-    if (deliverable.length === 0 || (state.watcher?.includeStudyHours === false && isStudyOrChoice(lesson))) {
-      if (record) {
-        record.pending = []
-        record.batchId = null
+    if (Object.keys(byTarget).length === 0) {
+      // Nothing is enabled, or every event kind was switched off. Keep a history
+      // entry so the dashboard still explains what happened.
+      if (historyEvents.length > 0) {
+        this.#record(account, {
+          id: alert.id,
+          lesson,
+          events: historyEvents,
+          title: historyTitle,
+          at: nowMs,
+          targetId: null,
+          delivered: false,
+          error: 'Push warnings were off.',
+        })
+        clearQueues(record)
+        this.#store.save()
       }
-      this.#store.save()
-      return false
+      return 0
     }
 
-    const built = buildLessonAlert(lesson, deliverable, { timeZone: this.#timeZone })
-
-    if (!notifications.enabled || !notifications.topic) {
-      this.#record(state, {
-        id,
-        lesson,
-        events: built.events,
-        title: built.title,
-        at: nowMs,
-        delivered: false,
-        error: 'Push warnings were off.',
-      })
-      if (record) {
-        record.pending = []
-        record.batchId = null
+    for (const [targetId, queued] of Object.entries(byTarget)) {
+      const target = targets.find((entry) => entry.id === targetId && entry.enabled === true)
+      if (!target) {
+        if (record?.pendingByTarget) delete record.pendingByTarget[targetId]
+        continue
       }
-      this.#store.save()
-      return false
+
+      const targetEvents = (Array.isArray(queued) ? queued : []).filter(
+        (event) => normalizeEvents(target.events)[event.kind] === true,
+      )
+      if (targetEvents.length === 0) {
+        if (record?.pendingByTarget) delete record.pendingByTarget[targetId]
+        continue
+      }
+
+      // Quiet hours postpone only this destination. The others still get their
+      // warning, and this one keeps its own queue for after the window.
+      if (isQuietHours(target.quietHours, nowMs, this.#timeZone)) continue
+
+      const built = buildLessonAlert(lesson, targetEvents, {
+        timeZone: this.#timeZone,
+        accountLabel: (state.accounts ?? []).length > 1 ? accountLabel(account) : null,
+        language: target.language,
+        template: target.template,
+      })
+
+      try {
+        await this.#notifier.sendAlert({
+          title: built.title,
+          message: built.message,
+          events: built.events,
+          connection: account.connection,
+          target,
+          account,
+        })
+        if (record?.pendingByTarget) delete record.pendingByTarget[targetId]
+        account.stats = { ...(account.stats ?? {}), warningsSent: (account.stats?.warningsSent ?? 0) + 1 }
+        this.#record(account, {
+          id: alert.id,
+          lesson,
+          events: historyEvents,
+          title: historyTitle,
+          at: nowMs,
+          targetId,
+          delivered: true,
+          error: null,
+        })
+        // Persist immediately: a restart must not repeat a warning that was already sent.
+        this.#store.save()
+        delivered += 1
+      } catch (error) {
+        this.#record(account, {
+          id: alert.id,
+          lesson,
+          events: historyEvents,
+          title: historyTitle,
+          at: nowMs,
+          targetId,
+          delivered: false,
+          error: error?.message ?? 'Could not send the warning.',
+        })
+        this.#store.save()
+        this.#logger.warn?.(
+          `[zermelo-alert] ${accountLabel(account)}: could not send to ${target.label}: ${error?.message}`,
+        )
+      }
     }
 
-    try {
-      await this.#notifier.sendAlert({
-        lesson,
-        events: built.events,
-        title: built.title,
-        message: built.message,
-        connection: state.connection,
-        notifications,
-      })
-      if (record) {
-        record.pending = []
-        record.batchId = null
+    if (record) {
+      record.pendingByTarget = record.pendingByTarget ?? {}
+      for (const targetId of Object.keys(record.pendingByTarget)) {
+        if (!targets.some((target) => target.id === targetId)) delete record.pendingByTarget[targetId]
       }
-      state.stats = { ...(state.stats ?? {}), warningsSent: (state.stats?.warningsSent ?? 0) + 1 }
-      this.#record(state, { id, lesson, events: built.events, title: built.title, at: nowMs, delivered: true })
-      // Persist immediately: a restart must not repeat a warning that was already sent.
+      record.pending = unionOf(record.pendingByTarget)
+      if (!anyPending(record)) record.batchId = null
       this.#store.save()
-      return true
-    } catch (error) {
-      this.#record(state, {
-        id,
-        lesson,
-        events: built.events,
-        title: built.title,
-        at: nowMs,
-        delivered: false,
-        error: error?.message ?? 'Could not send the warning.',
-      })
-      this.#store.save()
-      this.#logger.warn?.(`[zermelo-alert] could not send a warning: ${error?.message}`)
-      return false
     }
+
+    return delivered
   }
 
-  #record(state, { id, lesson, events, title, at, delivered, error = null }) {
-    if (!Array.isArray(state.alerts)) state.alerts = []
-    const existing = state.alerts.find((entry) => entry.id === id)
+  #record(account, { id, lesson, events, title, at, targetId, delivered, error = null }) {
+    if (!Array.isArray(account.alerts)) account.alerts = []
+    if (!id) return
+    const existing = account.alerts.find((entry) => entry.id === id)
+    const described = describeEvents(events, { timeZone: this.#timeZone, language: 'en' })
+    const delivery = targetId
+      ? {
+          delivered: delivered === true,
+          error,
+          attempts: (existing?.deliveries?.[targetId]?.attempts ?? 0) + 1,
+          at,
+        }
+      : null
+
+    const updateAggregate = (entry) => {
+      if (!targetId) {
+        entry.delivered = false
+        entry.error = error
+        return
+      }
+      const deliveries = Object.values(entry.deliveries ?? {})
+      entry.delivered = deliveries.some((item) => item.delivered === true)
+      entry.error = deliveries.find((item) => item.delivered !== true && item.error)?.error ?? null
+      entry.attempts = Math.max(1, ...deliveries.map((item) => item.attempts ?? 0))
+    }
 
     if (existing) {
       existing.at = at
       existing.title = title
       existing.lesson = lessonSnapshot(lesson)
-      existing.events = events
-      existing.delivered = delivered
-      existing.error = error
+      existing.events = described
       existing.attempts = (existing.attempts ?? 1) + 1
+      if (delivery) existing.deliveries = { ...(existing.deliveries ?? {}), [targetId]: delivery }
+      updateAggregate(existing)
     } else {
-      state.alerts.push({
+      const entry = {
         id,
         at,
         title,
         lesson: lessonSnapshot(lesson),
-        events,
-        delivered,
-        error,
+        events: described,
+        deliveries: delivery ? { [targetId]: delivery } : {},
+        delivered: false,
+        error: null,
         attempts: 1,
-      })
+      }
+      updateAggregate(entry)
+      account.alerts.push(entry)
     }
 
-    state.alerts.sort((a, b) => b.at - a.at)
-    if (state.alerts.length > MAX_ALERTS) state.alerts.length = MAX_ALERTS
+    account.alerts.sort((a, b) => b.at - a.at)
+    if (account.alerts.length > MAX_ALERTS) account.alerts.length = MAX_ALERTS
+  }
+
+  async #maybeSendDigest(reason) {
+    const state = this.#store.get()
+    const digest = state.digest
+    if (!digest?.enabled) return null
+
+    const nowMs = this.#now()
+    const today = digestDate(nowMs, this.#timeZone)
+    if (digestClock(nowMs, this.#timeZone) < digest.time) return null
+
+    const accounts = (state.accounts ?? []).filter((account) => account.connection?.accessToken)
+    const targets = (state.notifications?.targets ?? []).filter(
+      (target) =>
+        target.enabled === true &&
+        target.topic &&
+        accounts.some((account) => targetMatchesAccount(target, account.id)),
+    )
+
+    if (accounts.length === 0 || targets.length === 0) {
+      state.digest = {
+        ...digest,
+        lastAttemptAt: nowMs,
+        lastError:
+          accounts.length === 0
+            ? 'Connect a Zermelo account before turning on the daily summary.'
+            : 'Add an enabled push destination before turning on the daily summary.',
+      }
+      this.#store.save()
+      return { sent: false, error: state.digest.lastError }
+    }
+
+    const sentByTarget =
+      digest.lastSentByTarget &&
+      typeof digest.lastSentByTarget === 'object' &&
+      !Array.isArray(digest.lastSentByTarget)
+        ? { ...digest.lastSentByTarget }
+        : {}
+
+    // A v2.0.0 state written before per-destination tracking only has the
+    // single date. Treat that as "everything was sent" for backward compatibility.
+    if (Object.keys(sentByTarget).length === 0 && digest.lastSentDate === today) return null
+
+    const due = targets.filter((target) => sentByTarget[target.id] !== today)
+    if (due.length === 0) return null
+
+    if (Number.isFinite(digest.lastAttemptAt) && nowMs - digest.lastAttemptAt < DIGEST_RETRY_MS) {
+      return null
+    }
+
+    let sent = 0
+    let firstError = null
+    let quiet = 0
+    for (const target of due) {
+      const routed = accounts.filter((account) => targetMatchesAccount(target, account.id))
+      if (routed.length === 0) continue
+      if (isQuietHours(target.quietHours, nowMs, this.#timeZone)) {
+        quiet += 1
+        continue
+      }
+      const text = digestText(routed, { nowMs, timeZone: this.#timeZone, language: target.language })
+      try {
+        await this.#notifier.sendAlert({
+          title: text.title,
+          message: text.message,
+          connection: routed[0].connection,
+          target,
+          account: routed[0],
+          digest: true,
+        })
+        sentByTarget[target.id] = today
+        sent += 1
+      } catch (error) {
+        firstError = firstError ?? error?.message ?? 'Could not send the daily summary.'
+      }
+    }
+
+    state.digest = {
+      ...digest,
+      lastAttemptAt: nowMs,
+      lastSentDate: sent > 0 ? today : digest.lastSentDate ?? null,
+      lastSentByTarget: sentByTarget,
+      lastError:
+        firstError ??
+        (quiet > 0 ? 'Quiet hours postponed the daily summary.' : sent > 0 ? null : 'The daily summary could not be sent.'),
+    }
+    this.#store.save()
+    return {
+      sent,
+      quiet,
+      date: today,
+      error: state.digest.lastError,
+      pending: due.filter((target) => sentByTarget[target.id] !== today).length,
+      reason,
+    }
   }
 }

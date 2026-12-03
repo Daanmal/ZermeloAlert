@@ -26,6 +26,42 @@ describe('Windows release installer', () => {
     const workflow = read('.github/workflows/release.yml')
     assert.match(workflow, /ZermeloAlert-Setup\.bat/)
   })
+
+  it('refuses a tag that does not match package.json', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /Check the tag matches package\.json/)
+    assert.match(workflow, /require\('\.\/package\.json'\)\.version/)
+    assert.match(workflow, /tag#v/)
+  })
+
+  it('pins the release setup script to the tag and keeps the Windows alias', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /archive\/refs\/heads\/main\.zip/)
+    assert.match(workflow, /archive\/refs\/tags\/\$tag\.zip/)
+    assert.match(workflow, /\[Text\.Encoding\]::ASCII/)
+    assert.match(workflow, /dist\\ZermeloAlert-Setup\.bat/)
+    assert.match(workflow, /dist\\ZermeloAlertWin\.bat/)
+  })
+
+  it('attaches the exe and both setup-script names', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(
+      workflow,
+      /files: \|\s*\r?\n\s*dist\/ZermeloAlert-Setup\.exe\s*\r?\n\s*dist\/ZermeloAlert-Setup\.bat\s*\r?\n\s*dist\/ZermeloAlertWin\.bat/,
+    )
+  })
+})
+
+describe('Dashboard update guard', () => {
+  it('only offers an update when the release has a setup asset', () => {
+    const app = read('public/app.js')
+    assert.match(
+      app,
+      /canInstall =\s*info\.updateAvailable === true && info\.canUpdate === true && Boolean\(info\.setupDownloadUrl\)/,
+    )
+    assert.match(app, /button\.hidden = !canInstall/)
+    assert.match(app, /manual\.hidden = canInstall \|\| !info\.updateAvailable/)
+  })
 })
 
 describe('Windows setup script', () => {
@@ -48,10 +84,9 @@ describe('Windows setup script', () => {
     assert.match(setup, /cd \/d "%INSTALL_DIR%"/)
   })
 
-  it('remembers the installed commit for the dashboard update check', () => {
-    assert.match(setup, /api\.github\.com\/repos\/Daanmal\/ZermeloAlert\/commits\/main/)
-    assert.match(setup, /data\\update\.json/)
-    assert.match(setup, /-Encoding ascii/)
+  it('does not track the main branch commit', () => {
+    assert.doesNotMatch(setup, /commits\/main/)
+    assert.doesNotMatch(setup, /update\.json/)
   })
 
   it('can restart the app hidden for the dashboard updater', () => {

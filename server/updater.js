@@ -1,15 +1,14 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const COMMIT_PATTERN = /^[0-9a-f]{40}$/i
 const FETCH_TIMEOUT_MS = 10_000
+const RELEASE_NOTES_LIMIT = 1200
 
 export const UPDATE_REPO = 'Daanmal/ZermeloAlert'
-export const SETUP_DOWNLOAD_URL = `https://raw.githubusercontent.com/${UPDATE_REPO}/main/ZermeloAlert-Setup.bat`
 export const SETUP_PAGE_URL = `https://github.com/${UPDATE_REPO}/blob/main/ZermeloAlert-Setup.bat`
 
 export class UpdateError extends Error {
@@ -29,15 +28,6 @@ function readVersion(root) {
   }
 }
 
-function readMarker(file) {
-  try {
-    const marker = JSON.parse(readFileSync(file, 'utf8'))
-    return COMMIT_PATTERN.test(String(marker?.commit ?? '')) ? marker : null
-  } catch {
-    return null
-  }
-}
-
 /**
  * The dashboard may only replace the copy the Windows setup script installed:
  * that script owns the install folder and the launcher. A ZIP or git checkout
@@ -47,19 +37,76 @@ function sameFolder(left, right) {
   return path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase()
 }
 
+/**
+ * A small semantic-version reader. Releases use tags such as `v1.2.0`; a
+ * pre-release (`v2.0.0-rc.1`) sorts below the final `2.0.0`, as it should.
+ */
+export function parseVersion(value) {
+  const text = String(value ?? '')
+    .trim()
+    .replace(/^v/i, '')
+  const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(text)
+  if (!match) return null
+  return {
+    numbers: [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)],
+    prerelease: match[4] ? match[4].split('.') : null,
+  }
+}
+
+function comparePrerelease(left, right) {
+  if (!left && !right) return 0
+  if (!left) return 1
+  if (!right) return -1
+
+  const length = Math.max(left.length, right.length)
+  for (let index = 0; index < length; index += 1) {
+    const a = left[index]
+    const b = right[index]
+    if (a === undefined) return -1
+    if (b === undefined) return 1
+    const aNumeric = /^\d+$/.test(a)
+    const bNumeric = /^\d+$/.test(b)
+    if (aNumeric && bNumeric) {
+      const difference = Number(a) - Number(b)
+      if (difference !== 0) return difference < 0 ? -1 : 1
+      continue
+    }
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1
+    if (a !== b) return a < b ? -1 : 1
+  }
+  return 0
+}
+
+/** Returns -1, 0 or 1 like a comparator. Invalid versions sort below valid ones. */
+export function compareVersions(left, right) {
+  const a = typeof left === 'string' ? parseVersion(left) : left
+  const b = typeof right === 'string' ? parseVersion(right) : right
+  if (!a && !b) return 0
+  if (!a) return -1
+  if (!b) return 1
+
+  for (let index = 0; index < 3; index += 1) {
+    const difference = a.numbers[index] - b.numbers[index]
+    if (difference !== 0) return difference < 0 ? -1 : 1
+  }
+  return comparePrerelease(a.prerelease, b.prerelease)
+}
+
+function releaseNotes(body) {
+  const text = typeof body === 'string' ? body.trim() : ''
+  return text.length > RELEASE_NOTES_LIMIT ? `${text.slice(0, RELEASE_NOTES_LIMIT).trimEnd()}…` : text
+}
+
 export function createUpdater({
   root = DEFAULT_ROOT,
-  dataFile = path.join(DEFAULT_ROOT, 'data', 'state.json'),
   repo = UPDATE_REPO,
   fetchImpl = globalThis.fetch,
   spawnImpl = spawn,
   platform = process.platform,
   localAppData = process.env.LOCALAPPDATA,
   logger = console,
-  now = () => Date.now(),
 } = {}) {
   const version = readVersion(root)
-  const markerFile = path.join(path.dirname(dataFile), 'update.json')
   const installFolder = localAppData ? path.join(localAppData, 'Programs', 'ZermeloAlert') : null
 
   const canUpdate = () =>
@@ -85,11 +132,14 @@ export function createUpdater({
   }
 
   async function check() {
-    const response = await request(`https://api.github.com/repos/${repo}/commits/main`, {
+    const response = await request(`https://api.github.com/repos/${repo}/releases/latest`, {
       accept: 'application/vnd.github+json',
     })
+    if (response.status === 404) {
+      throw new UpdateError('No published release was found on GitHub. Check again later.')
+    }
     if (!response.ok) {
-      throw new UpdateError(`GitHub could not report the latest version (HTTP ${response.status}).`)
+      throw new UpdateError(`GitHub could not report the latest release (HTTP ${response.status}).`)
     }
 
     let payload = null
@@ -98,27 +148,47 @@ export function createUpdater({
     } catch {
       payload = null
     }
-    const commit = payload?.sha
-    if (!COMMIT_PATTERN.test(String(commit ?? ''))) {
+
+    const tag = typeof payload?.tag_name === 'string' ? payload.tag_name.trim() : ''
+    const latest = parseVersion(tag)
+    if (!tag || !latest) {
       throw new UpdateError('GitHub answered with something this app could not read.')
     }
 
-    const marker = readMarker(markerFile)
+    const current = parseVersion(version)
+    const updateAvailable = Boolean(current && compareVersions(latest, current) > 0)
+    const assets = Array.isArray(payload.assets) ? payload.assets : []
+    const setupAsset =
+      assets.find((asset) => String(asset?.name ?? '').toLowerCase() === 'zermeloalert-setup.bat') ?? null
+    const releaseUrl =
+      typeof payload.html_url === 'string' && payload.html_url ? payload.html_url : SETUP_PAGE_URL
+    const setupUrl =
+      (typeof setupAsset?.html_url === 'string' && setupAsset.html_url) || releaseUrl
+
     return {
       ok: true,
       currentVersion: version,
-      latestCommit: commit,
-      latestCommitShort: commit.slice(0, 7),
-      latestDate: payload?.commit?.committer?.date ?? payload?.commit?.author?.date ?? null,
-      installedCommit: marker?.commit ?? null,
-      updateAvailable: marker?.commit !== commit,
+      latestVersion: tag.replace(/^v/i, ''),
+      latestTag: tag,
+      latestName: typeof payload.name === 'string' ? payload.name : tag,
+      latestDate: payload.published_at ?? null,
+      releaseUrl,
+      releaseNotes: releaseNotes(payload.body),
+      updateAvailable,
       canUpdate: canUpdate(),
-      setupUrl: SETUP_PAGE_URL,
+      setupUrl,
+      setupDownloadUrl:
+        typeof setupAsset?.browser_download_url === 'string' && setupAsset.browser_download_url
+          ? setupAsset.browser_download_url
+          : null,
     }
   }
 
-  async function downloadSetup() {
-    const response = await request(SETUP_DOWNLOAD_URL, { accept: 'text/plain' })
+  async function downloadSetup(downloadUrl) {
+    if (!downloadUrl) {
+      throw new UpdateError('The latest release does not include a setup script. Nothing was changed.')
+    }
+    const response = await request(downloadUrl, { accept: 'text/plain' })
     if (!response.ok) {
       throw new UpdateError(`The update could not be downloaded (HTTP ${response.status}).`)
     }
@@ -138,7 +208,7 @@ export function createUpdater({
     return script
   }
 
-  async function start({ commit, port, host } = {}) {
+  async function start({ version: requestedVersion, downloadUrl, port, host } = {}) {
     if (platform !== 'win32') {
       throw new UpdateError(
         'Automatic updates are only available in the Windows app. Download ZermeloAlert-Setup.bat and run it to update.',
@@ -149,12 +219,16 @@ export function createUpdater({
         'This copy was not installed by the Windows setup script. Download ZermeloAlert-Setup.bat and run it to update.',
       )
     }
-    if (!COMMIT_PATTERN.test(String(commit ?? ''))) {
+
+    const cleanVersion = String(requestedVersion ?? '')
+      .trim()
+      .replace(/^v/i, '')
+    if (!cleanVersion || !parseVersion(cleanVersion)) {
       throw new UpdateError('Check for an update before installing one.')
     }
 
     // Download before stopping the app: a network problem leaves it running.
-    const script = await downloadSetup()
+    const script = await downloadSetup(downloadUrl)
 
     const folder = mkdtempSync(path.join(tmpdir(), 'zermelo-alert-update-'))
     const setupFile = path.join(folder, 'ZermeloAlert-Setup.bat')
@@ -192,21 +266,8 @@ export function createUpdater({
       )
     }
 
-    try {
-      mkdirSync(path.dirname(markerFile), { recursive: true })
-      writeFileSync(
-        markerFile,
-        `${JSON.stringify({ commit, requestedAt: now() }, null, 2)}\n`,
-        { mode: 0o600 },
-      )
-    } catch (error) {
-      // The update is already on its way; a missing marker only means the next
-      // check offers the update again.
-      logger.warn?.(`[zermelo-alert] could not remember the update: ${error?.message ?? error}`)
-    }
-
-    logger.info?.(`[zermelo-alert] updating to ${commit.slice(0, 7)}`)
-    return { ok: true, commit }
+    logger.info?.(`[zermelo-alert] updating to ${cleanVersion}`)
+    return { ok: true, version: cleanVersion }
   }
 
   return { check, start }

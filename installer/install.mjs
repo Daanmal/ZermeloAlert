@@ -31,6 +31,7 @@ import {
 } from './desktop-shortcut.mjs'
 import { askYesNo, cancelPrompt } from './prompt.mjs'
 import { findNpm } from './npm.mjs'
+import { createStartup } from '../server/startup.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const NODE_DOWNLOAD = 'https://nodejs.org/en/download'
@@ -42,6 +43,8 @@ const DASHBOARD_URL = dashboardUrl(HOST, PORT)
 const DIVIDER = '='.repeat(64)
 /** Set by Start Zermelo Alert.vbs: there is no console window to talk to. */
 const HIDDEN = process.argv.includes('--hidden')
+/** Set by the start-at-login entry: start hidden and leave the browser closed. */
+const BACKGROUND = process.argv.includes('--background')
 
 class FriendlyError extends Error {}
 class CancelledError extends Error {}
@@ -270,7 +273,7 @@ function printReady() {
   console.log(`  Dashboard: ${DASHBOARD_URL}`)
   console.log('')
   console.log('  Next: set up phone notifications and link Zermelo in the dashboard.')
-  if (HIDDEN) {
+  if (HIDDEN || BACKGROUND) {
     console.log('  Zermelo Alert runs in the background, without a command window.')
     console.log('  Stop it with Stop app in the dashboard. Details: data\\launcher.log.')
   } else {
@@ -377,11 +380,43 @@ async function offerDesktopShortcut(isStopping) {
   if (result.detail && /^[\x20-\x7e]+$/.test(result.detail)) console.log(`Details: ${result.detail}`)
 }
 
+/**
+ * Start-at-login is the difference between "warns while I remember to open it"
+ * and "warns all day". Offer it once, defaulting to yes; the dashboard can
+ * change it later.
+ */
+async function offerStartAtLogin(isStopping) {
+  if (HIDDEN || !process.stdin.isTTY) return
+  const startup = createStartup({ root: ROOT, platform: process.platform })
+  const status = await startup.status()
+  if (!status.supported || status.enabled) return
+
+  console.log('')
+  console.log('Start at login (optional)')
+  console.log('Zermelo Alert only checks your timetable while it is running.')
+  console.log('Starting it when you sign in keeps warnings on after a restart.')
+  const enable = await askYesNo('Start Zermelo Alert when you sign in? [Y/n] ')
+  if (isStopping()) return
+
+  if (!enable) {
+    console.log('You can turn this on later in the dashboard, under App.')
+    return
+  }
+
+  const result = await startup.setEnabled(true)
+  if (result.enabled) {
+    console.log('Zermelo Alert will start when you sign in.')
+  } else {
+    console.log(`The start-at-login setting could not be saved${result.error ? `: ${result.error}` : '.'}`)
+  }
+}
+
 async function main() {
   // The shortcut starts this file hidden. If the app is already answering,
   // just open the dashboard; do not touch the libraries or the launcher log.
+  // A start-at-login launch stays quiet instead of opening a browser.
   if (HIDDEN && (await isAppHealthy())) {
-    await openBrowser(DASHBOARD_URL)
+    if (!BACKGROUND) await openBrowser(DASHBOARD_URL)
     return 0
   }
 
@@ -428,7 +463,7 @@ async function main() {
     await offerDesktopShortcut(() => stopping)
     if (stopping) return 0
     console.log('Opening the dashboard instead of starting a second copy.')
-    await openBrowser(DASHBOARD_URL)
+    if (!BACKGROUND) await openBrowser(DASHBOARD_URL)
     return 0
   }
   if (stopping) return 0
@@ -453,7 +488,8 @@ async function main() {
     printReady()
     // Ask before the browser takes the focus away from this window.
     await offerDesktopShortcut(() => stopping)
-    if (!stopping) await openBrowser(DASHBOARD_URL)
+    if (!stopping && !BACKGROUND) await offerStartAtLogin(() => stopping)
+    if (!stopping && !BACKGROUND) await openBrowser(DASHBOARD_URL)
   } else if (stopping) {
     // The user stopped the installer; no error to report.
   } else if (server.exitCode === null && server.signalCode === null && server.pid) {

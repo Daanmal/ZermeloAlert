@@ -39,7 +39,13 @@ export function formatMoment(startSeconds, endSeconds, timeZone) {
   return `${formatDay(startSeconds, timeZone)} · ${formatTimeRange(startSeconds, endSeconds, timeZone)}`
 }
 
-/** Stable per-day key, used to tell whether a moved lesson kept its date. */
+/** Stable ISO per-day key, used in state and to compare two lesson dates. */
 export function formatDateKey(seconds, timeZone) {
-  return formatterFor(timeZone, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(seconds * 1000))
+  const parts = formatterFor(timeZone, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(seconds * 1000))
+  const value = (type) => parts.find((part) => part.type === type)?.value ?? ''
+  return `${value('year')}-${value('month')}-${value('day')}`
 }

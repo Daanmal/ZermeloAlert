@@ -86,6 +86,7 @@ export function normalizeAppointments(raw) {
       optional: asBoolean(appointment.optional),
       changeDescription: asText(appointment.changeDescription),
       schedulerRemark: asText(appointment.schedulerRemark),
+      content: asText(appointment.content),
       lastModified: asNumber(appointment.lastModified) ?? asNumber(appointment.scheduleLastModified) ?? 0,
     }
 
