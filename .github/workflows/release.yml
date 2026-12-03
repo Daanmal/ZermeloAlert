@@ -11,12 +11,10 @@ on:
 permissions:
   contents: write
 
-# One release run at a time, so two pushes cannot race for the same tag. Every
-# network call below is bounded, and each job has a timeout, so a stuck run fails
-# instead of holding this group.
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+# Runs are deliberately not grouped: a run that stalled once held every later push
+# behind it until someone cancelled it. Every network call below and every job has a
+# timeout, so a stuck run ends by itself. Two pushes in the same minute can both try
+# to create the tag; the second fails there, and the release is still published once.
 
 jobs:
   resolve:

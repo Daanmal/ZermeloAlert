@@ -25,7 +25,7 @@ describe('Windows release installer', () => {
     assert.match(workflow, /needs: \[resolve, test\]/)
     assert.match(workflow, /if: needs\.resolve\.outputs\.release == 'true'/)
     assert.match(workflow, /Only a run on main publishes a release/)
-    assert.match(workflow, /group: release-\$\{\{ github\.ref \}\}/)
+    assert.doesNotMatch(workflow, /^concurrency:/m)
     assert.match(workflow, /timeout-minutes: 60/)
   })
 
