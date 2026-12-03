@@ -4,13 +4,86 @@ on:
   push:
     tags:
       - 'v*'
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+# Let a running build finish instead of cancelling it midway.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  resolve:
+    name: Resolve the release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.publish.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches package.json
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="v${version}"
+          fi
+          if [ "${tag#v}" != "$version" ]; then
+            echo "Release tag $tag does not match package.json version $version." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release tag
+        id: publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            # The pushed tag is the release this run publishes.
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > /dev/null 2>&1; then
+            echo "${TAG} is already published; nothing to build."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A version bump on main publishes the release: point the tag at the pushed
+          # commit and build in this run, because a tag created with GITHUB_TOKEN does
+          # not start another workflow run. A manual run reuses the same path.
+          existing=$(git ls-remote --tags origin | awk -v ref="refs/tags/${TAG}" '
+            $2 == ref { sha = $1 }
+            $2 == ref "^{}" { peeled = $1 }
+            END { print peeled ? peeled : sha }')
+          if [ -z "$existing" ]; then
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              --field ref="refs/tags/${TAG}" --field sha="${GITHUB_SHA}" > /dev/null
+            echo "Created ${TAG} at ${GITHUB_SHA}."
+          elif [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "Tag ${TAG} points at ${existing}, not at ${GITHUB_SHA}. Push ${TAG} to publish that commit." >&2
+            exit 1
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
   test:
     name: Test
+    needs: resolve
+    if: needs.resolve.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,25 +96,18 @@ jobs:
 
   installer:
     name: Build Windows installer
-    needs: test
+    needs: [resolve, test]
+    if: needs.resolve.outputs.release == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the tag matches package.json
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          tag="${{ github.ref_name }}"
-          if [ "${tag#v}" != "$version" ]; then
-            echo "Release tag $tag does not match package.json version $version." >&2
-            exit 1
-          fi
-
       - name: Prepare the tag-pinned setup scripts
         shell: pwsh
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:TAG
           if (-not $tag) { throw 'No release tag was provided.' }
           New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
           $setup = Get-Content -LiteralPath 'ZermeloAlert-Setup.bat' -Raw
@@ -78,9 +144,11 @@ jobs:
 
       - name: Build ZermeloAlert-Setup.exe
         shell: pwsh
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
-          $version = '${{ github.ref_name }}' -replace '^v', ''
-          if (-not $version) { $version = '1.0.0' }
+          $version = $env:VERSION
+          if (-not $version) { throw 'No release version was provided.' }
           New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path -LiteralPath $iscc)) {
@@ -94,6 +162,8 @@ jobs:
       - name: Attach the installer to the release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.resolve.outputs.tag }}
+          name: Version ${{ needs.resolve.outputs.version }}
           files: |
             dist/ZermeloAlert-Setup.exe
             dist/ZermeloAlert-Setup.bat

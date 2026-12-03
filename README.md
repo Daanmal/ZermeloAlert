@@ -328,13 +328,24 @@ HOST=0.0.0.0 PORT=3000 npm start
 
 ## Publishing a release
 
-The version in `package.json` is `2.0.0`. The release workflow runs the tests and attaches the Windows setup files. Push a tag:
+The version in `package.json` is `2.0.0`. The release workflow publishes the release by itself: bump `version` in `package.json` (and `package-lock.json`), commit, and push to `main`. The workflow tags that commit `v<version>`, runs the tests, builds the Windows setup files and publishes the GitHub release.
+
+```text
+npm version 2.0.1 --no-git-tag-version
+git add package.json package-lock.json
+git commit -m "Release 2.0.1"
+git push origin main
+```
+
+A pushed tag publishes too, and it must match `package.json`:
 
 ```text
 git tag -a v2.0.0 -m "Zermelo Alert 2.0.0"
 git push origin v2.0.0
 ```
 
+A version that already has a published release is skipped, so an ordinary push to `main` runs one short job and nothing else. If a build fails, start the workflow again from **Actions** → **Windows installer** → **Run workflow**, or push the tag again. The tag is created with the workflow token, which does not start a second workflow run, so the run that creates the tag also publishes it.
+
 `.github/workflows/release.yml` builds `ZermeloAlert-Setup.bat` from the repository, pins its ZIP URL to the tag, attaches it as `ZermeloAlert-Setup.bat` and the identical `ZermeloAlertWin.bat`, bundles Node.js into `ZermeloAlert-Setup.exe`, and publishes all three on the GitHub release. The dashboard updater reads `/releases/latest` and downloads the attached setup script. A release without that asset is not offered as a one-click update.
 
-You can also create the tag and release on GitHub: **Releases** → **Draft a new release** → choose the new tag `v2.0.0` → **Publish release**. The workflow adds the assets.
+Creating a release by hand on GitHub (**Releases** → **Draft a new release**) does not add the assets, because a release made there does not start a workflow run. Let the workflow publish it instead, or replace the assets yourself.

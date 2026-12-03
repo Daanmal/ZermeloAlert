@@ -13,6 +13,22 @@ describe('Windows release installer', () => {
     assert.match(workflow, /softprops\/action-gh-release/)
   })
 
+  it('publishes the release from a version bump on main', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /branches:\s*\r?\n\s*- main/)
+    assert.match(workflow, /repos\/\$\{GITHUB_REPOSITORY\}\/git\/refs/)
+    assert.match(workflow, /releases\/tags\/\$\{TAG\}/)
+    assert.match(workflow, /needs\.resolve\.outputs\.release == 'true'/)
+    assert.match(workflow, /tag_name: \$\{\{ needs\.resolve\.outputs\.tag \}\}/)
+  })
+
+  it('does not rebuild a version that already has a release', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /is already published; nothing to build/)
+    assert.match(workflow, /release=false/)
+    assert.match(workflow, /workflow_dispatch:/)
+  })
+
   it('installs per user and bundles the Node.js runtime', () => {
     const iss = read('installer/windows/ZermeloAlert.iss')
     assert.match(iss, /DefaultDirName=\{localappdata\}\\Programs\\ZermeloAlert/)
