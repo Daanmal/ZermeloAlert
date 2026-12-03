@@ -132,7 +132,6 @@ jobs:
     if: needs.resolve.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,7 +148,6 @@ jobs:
     needs: [resolve, test]
     if: needs.resolve.outputs.release == 'true'
     runs-on: windows-latest
-    timeout-minutes: 60
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
