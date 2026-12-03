@@ -21,6 +21,10 @@ describe('Windows release installer', () => {
     assert.match(workflow, /needs\.resolve\.outputs\.release == 'true'/)
     assert.match(workflow, /tag_name: \$\{\{ needs\.resolve\.outputs\.tag \}\}/)
     assert.match(workflow, /ref: \$\{\{ needs\.resolve\.outputs\.tag \}\}/)
+    assert.match(workflow, /permissions:\s*\r?\n\s*contents: write/)
+    assert.match(workflow, /needs: \[resolve, test\]/)
+    assert.match(workflow, /if: needs\.resolve\.outputs\.release == 'true'/)
+    assert.match(workflow, /Only a run on main publishes a release/)
   })
 
   it('does not rebuild a version that already has a release', () => {
@@ -28,6 +32,16 @@ describe('Windows release installer', () => {
     assert.match(workflow, /is already published; nothing to build/)
     assert.match(workflow, /release=false/)
     assert.match(workflow, /workflow_dispatch:/)
+  })
+
+  it('takes the release notes from the repository', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /body_path: \.github\/release-notes\/\$\{\{ needs\.resolve\.outputs\.tag \}\}\.md/)
+    assert.match(workflow, /release already begins with these notes/)
+    assert.match(workflow, /--method PATCH/)
+    const notes = read('.github/release-notes/v2.0.0.md')
+    assert.match(notes, /2\.0\.0/)
+    assert.match(notes, /Update app/)
   })
 
   it('installs per user and bundles the Node.js runtime', () => {

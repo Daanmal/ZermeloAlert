@@ -58,6 +58,11 @@ jobs:
             echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "${GITHUB_REF_NAME}" != "main" ]; then
+            echo "Only a run on main publishes a release; ${GITHUB_REF_NAME} is skipped."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > /dev/null 2>&1; then
             echo "${TAG} is already published; nothing to build."
             echo "release=false" >> "$GITHUB_OUTPUT"
@@ -73,6 +78,33 @@ jobs:
             echo "Created ${TAG} at ${GITHUB_SHA}."
           fi
           echo "release=true" >> "$GITHUB_OUTPUT"
+
+      - name: Refresh the published release notes
+        if: steps.publish.outputs.release == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          notes=".github/release-notes/${TAG}.md"
+          if [ ! -f "$notes" ]; then
+            exit 0
+          fi
+          current=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.body // ""')
+          desired=$(cat "$notes")
+          if [ "${current#"$desired"}" != "$current" ]; then
+            echo "The ${TAG} release already begins with these notes."
+            exit 0
+          fi
+          python3 - "$notes" > "$RUNNER_TEMP/release-notes.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding='utf-8') as handle:
+              print(json.dumps({'body': handle.read()}))
+          PY
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            --input "$RUNNER_TEMP/release-notes.json" > /dev/null
+          echo "Updated the ${TAG} release notes."
 
   test:
     name: Test
@@ -163,6 +195,8 @@ jobs:
         with:
           tag_name: ${{ needs.resolve.outputs.tag }}
           name: Version ${{ needs.resolve.outputs.version }}
+          # A missing notes file falls back to the generated notes below.
+          body_path: .github/release-notes/${{ needs.resolve.outputs.tag }}.md
           files: |
             dist/ZermeloAlert-Setup.exe
             dist/ZermeloAlert-Setup.bat
