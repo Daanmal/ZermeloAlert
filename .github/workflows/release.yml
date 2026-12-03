@@ -87,6 +87,10 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
+          log="$RUNNER_TEMP/refresh-notes.log"
+          trap 'status=$?; if [ "$status" -ne 0 ]; then while IFS= read -r line; do echo "::error::${line}"; done < "$log"; fi; exit "$status"' EXIT
+          exec 2>"$log"
+          set -x
           notes=".github/release-notes/${TAG}.md"
           if [ ! -f "$notes" ]; then
             exit 0
