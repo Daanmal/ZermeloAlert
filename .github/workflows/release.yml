@@ -70,20 +70,20 @@ jobs:
           # would otherwise publish that older code under this version. Such a tag
           # is moved to the pushed commit and the release is rebuilt from it.
           stale_tag=false
+          tag_version=
           if timeout 60 git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null 2>&1; then
             manifest=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${TAG}" --jq '.content' | tr -d '\n' | base64 -d)
             tag_version=$(printf '%s' "$manifest" | jq -r '.version // empty')
             if [ "$tag_version" != "$VERSION" ]; then
-              echo "${TAG} carries version ${tag_version:-unknown}, not ${VERSION}; moving it to ${GITHUB_SHA}."
-              timeout 90 gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
-                --field sha="${GITHUB_SHA}" --field force=true > /dev/null
               stale_tag=true
             fi
           fi
           # A failed request must not look like "no release yet": publishing again would
           # replace the name, body and assets of a release that already exists. A release
           # that is missing an asset is rebuilt, so a half-finished publish heals itself.
+          release_exists=false
           if response=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>&1); then
+            release_exists=true
             missing=$(printf '%s' "$response" | jq -r '
               ["ZermeloAlert-Setup.exe", "ZermeloAlert-Setup.bat", "ZermeloAlertWin.bat"] - [.assets[].name]
               | join(", ")')
@@ -91,11 +91,6 @@ jobs:
               echo "${TAG} is already published; nothing to build."
               echo "release=false" >> "$GITHUB_OUTPUT"
               exit 0
-            fi
-            if [ "$stale_tag" = true ]; then
-              echo "${TAG} was moved to ${GITHUB_SHA}; rebuilding it."
-            else
-              echo "${TAG} is published without ${missing}; rebuilding it."
             fi
           else
             case "$response" in
@@ -105,6 +100,16 @@ jobs:
                 echo "${TAG} could not be checked; nothing was published." >&2
                 exit 1 ;;
             esac
+          fi
+          # Move the tag only after the release could be read. A failed release check
+          # above leaves both the tag and the release untouched, so a retry can heal it.
+          if [ "$stale_tag" = true ]; then
+            echo "${TAG} carries version ${tag_version:-unknown}, not ${VERSION}; moving it to ${GITHUB_SHA}."
+            timeout 90 gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+              --field sha="${GITHUB_SHA}" --field force=true > /dev/null
+            echo "${TAG} was moved to ${GITHUB_SHA}; rebuilding it."
+          elif [ "$release_exists" = true ] && [ -n "$missing" ]; then
+            echo "${TAG} is published without ${missing}; rebuilding it."
           fi
           # A version bump on main publishes the release: point the tag at the pushed
           # commit and build in this run, because a tag created with GITHUB_TOKEN does

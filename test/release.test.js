@@ -62,6 +62,10 @@ describe('Windows release installer', () => {
     assert.match(workflow, /git\/refs\/tags\/\$\{TAG\}" \\\n\s*--field sha="\$\{GITHUB_SHA\}" --field force=true/)
     assert.match(workflow, /\[ -z "\$missing" \] && \[ "\$stale_tag" != true \]/)
     assert.match(workflow, /was moved to \$\{GITHUB_SHA\}; rebuilding it/)
+    assert.match(
+      workflow,
+      /releases\/tags\/\$\{TAG\}[\s\S]*--method PATCH "repos\/\$\{GITHUB_REPOSITORY\}\/git\/refs\/tags\/\$\{TAG\}"/,
+    )
   })
 
   it('survives a tag that another run created first', () => {
