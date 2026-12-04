@@ -166,6 +166,11 @@ describe('Windows setup script', () => {
     assert.match(setup, /cd \/d "%INSTALL_DIR%"/)
   })
 
+  it('closes the updater console before its batch file deletes itself', () => {
+    assert.match(setup, /start "" "%INSTALL_DIR%\\Start Zermelo Alert\.vbs"\r?\n\s*exit\r?\n/)
+    assert.doesNotMatch(setup, /start "" "%INSTALL_DIR%\\Start Zermelo Alert\.vbs"\r?\n\s*exit \/b 0/)
+  })
+
   it('does not track the main branch commit', () => {
     assert.doesNotMatch(setup, /commits\/main/)
     assert.doesNotMatch(setup, /update\.json/)

@@ -289,6 +289,8 @@ describe('createUpdater', () => {
     const launcherText = readFileSync(launcher, 'utf8')
     assert.match(launcherText, /ping -n 11 127\.0\.0\.1/)
     assert.match(launcherText, /ZermeloAlert-Setup\.bat" \/hidden/)
+    assert.match(launcherText, /\(goto\) 2>nul & del \/f \/q "%~f0"/)
+    assert.doesNotMatch(launcherText, /^del \/f \/q "%~f0"/m)
     assert.equal(
       readFileSync(path.join(path.dirname(launcher), 'ZermeloAlert-Setup.bat'), 'utf8'),
       SETUP_SCRIPT,

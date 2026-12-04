@@ -241,7 +241,10 @@ export function createUpdater({
         'rem Wait for this app to stop before the setup script checks for a running copy.',
         'ping -n 11 127.0.0.1 >nul',
         `call "${setupFile}" /hidden`,
-        'del /f /q "%~f0" >nul 2>&1',
+        // Deleting a running batch file on its own line makes cmd.exe report
+        // "The batch file cannot be found." when it reads the next line.
+        // (goto) 2>nul leaves the batch first, then runs the delete cleanly.
+        '(goto) 2>nul & del /f /q "%~f0" >nul 2>&1',
         '',
       ].join('\r\n'),
     )

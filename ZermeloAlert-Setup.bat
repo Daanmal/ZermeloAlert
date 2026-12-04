@@ -77,11 +77,14 @@ if not exist "%INSTALL_DIR%\Install Zermelo Alert.bat" goto copy_failed
 rd /s /q "%TEMP_ROOT%" >nul 2>&1
 
 rem The dashboard updater passes /hidden so the app comes back in the
-rem background, without leaving a console window behind.
+rem background, without leaving a console window behind. Close the whole
+rem command process here: the updater called this script from a temporary
+rem update.cmd, and letting that call return would make it delete itself
+rem and cmd.exe report "The batch file cannot be found.".
 if /i "%~1"=="/hidden" (
   if exist "%INSTALL_DIR%\Start Zermelo Alert.vbs" (
     start "" "%INSTALL_DIR%\Start Zermelo Alert.vbs"
-    exit /b 0
+    exit
   )
 )
 
