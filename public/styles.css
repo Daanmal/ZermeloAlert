@@ -870,6 +870,7 @@ h2 {
 
 .target-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -1128,10 +1129,6 @@ h2 {
     overflow: hidden;
   }
 
-  .topbar {
-    flex: 0 0 auto;
-  }
-
   .layout {
     flex: 1 1 auto;
     width: 100%;
@@ -1144,6 +1141,7 @@ h2 {
   .column {
     min-height: 0;
     align-content: start;
+    contain: layout;
     overflow-y: auto;
   }
 }

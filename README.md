@@ -328,12 +328,12 @@ HOST=0.0.0.0 PORT=3000 npm start
 
 ## Publishing a release
 
-The version in `package.json` is `2.1.1`. The release workflow publishes the release by itself: bump `version` in `package.json` (and `package-lock.json`), commit, and push to `main`. The workflow tags that commit `v<version>`, runs the tests, builds the Windows setup files and publishes the GitHub release.
+The version in `package.json` is `2.1.2`. The release workflow publishes the release by itself: bump `version` in `package.json` (and `package-lock.json`), commit, and push to `main`. The workflow tags that commit `v<version>`, runs the tests, builds the Windows setup files and publishes the GitHub release.
 
 ```text
-npm version 2.1.2 --no-git-tag-version
+npm version 2.1.3 --no-git-tag-version
 git add package.json package-lock.json
-git commit -m "Release 2.1.2"
+git commit -m "Release 2.1.3"
 git push origin main
 ```
 
