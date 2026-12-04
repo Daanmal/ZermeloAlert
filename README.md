@@ -4,7 +4,7 @@ Zermelo Alert watches one or more Zermelo timetables and sends a push notificati
 
 It runs on your own computer. You do not need to write code: run the installer, then set everything up in the dashboard.
 
-> **Install Zermelo Alert:** the [automated installer](#automated-installer-recommended) is a single download and includes everything the app needs. If you would rather manage the app folder yourself, use the [manual installer](#manual-installer-advanced).
+**Ready to install?** Use the [automated installer](#automated-installer-recommended): one download on Windows that includes everything the app needs, or the installer inside the ZIP on macOS and Linux. Choose the [manual installer](#manual-installer-advanced) if you would rather manage the app folder yourself.
 
 > **Important:** Zermelo Alert only checks the timetable while it is running. Keep the computer awake and online while you want warnings. On Windows the app runs without a console window; on macOS and Linux, the installer can register it to start when you sign in. When the app or computer was off, the next check compares the timetable with the last saved state and can still warn about lessons that are upcoming or started less than 15 minutes ago.
 
@@ -13,8 +13,6 @@ It runs on your own computer. You do not need to write code: run the installer, 
 - [What it warns you about](#what-it-warns-you-about)
 - [What you need](#what-you-need)
 - [Install](#install)
-  - [Automated installer (recommended)](#automated-installer-recommended)
-  - [Manual installer (advanced)](#manual-installer-advanced)
 - [Set up push destinations](#set-up-push-destinations)
 - [Connect a Zermelo account](#connect-a-zermelo-account)
 - [Choose what each destination gets](#choose-what-each-destination-gets)
@@ -53,24 +51,26 @@ All of this is free. You do not need an account for ntfy, and you do not need a 
 
 You also need Windows 10/11, macOS or Linux — the app runs on a computer, not on a phone or tablet; those only run the ntfy app. You need an internet connection, a computer that can stay on while you want warnings (see [Keeping it running](#keeping-it-running)), and about 10–15 minutes.
 
-The automated installer includes Node.js. Only the manual installer and the `ZermeloAlert-Setup.bat` script need **Node.js 20.11 or newer**, which the app's installer checks and explains if it is missing.
+The Windows `ZermeloAlert-Setup.exe` includes Node.js. Every other route — the `.bat` script, the macOS and Linux installer, and the manual installer — needs **Node.js 20.11 or newer**. The app's installer checks the version and explains what to do if it is missing.
 
 ## Install
 
-There are two ways to install Zermelo Alert. Most people want the automated installer; the manual installer is for a folder or server you manage yourself.
+There are two ways to install Zermelo Alert. On Windows the automated installer is one file that includes everything. On macOS and Linux there is no one-file installer: the automated route is the installer inside the ZIP, and it needs Node.js. The manual installer is for a folder or server you manage yourself.
 
 ### Automated installer (recommended)
 
-**Windows — one file, nothing else to install**
+#### Windows
 
-1. Download **[ZermeloAlert-Setup.exe](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.exe)**. It includes the Node.js runtime.
+1. Download **[ZermeloAlert-Setup.exe](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.exe)**. It includes the Node.js runtime, so there is nothing else to install first.
 2. Double-click it. If Windows shows **Windows protected your PC**, choose **More info**, then **Run anyway**.
 3. The installer copies the app to `%LOCALAPPDATA%\Programs\ZermeloAlert`, downloads the libraries it needs, offers a **Desktop shortcut** and **Start when I sign in** (press **Enter** to accept the recommended defaults), and opens the dashboard.
 4. Next time, use the **Zermelo Alert** shortcut. It starts in the background without a console window.
 
-Already have Node.js, or prefer a script? **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)** does the same install: it downloads the app from the release, keeps `data/` and `node_modules/`, and starts the app. Stop the app with **Stop app** before running it again. Running it again is how you update the app manually; your Zermelo link, settings and warning history are kept.
+Already have Node.js, or prefer a script? **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)** does the same install and needs Node.js 20.11 or newer. It downloads the app from the release, keeps `data/` and `node_modules/`, and starts the app. Stop the app with **Stop app** before running it again. Running it again is how you update the app manually; your Zermelo link, settings and warning history are kept.
 
-**macOS and Linux — the installer is inside the download**
+#### macOS and Linux
+
+The installer is inside the download. It needs **Node.js 20.11 or newer**; if Node.js is missing, it opens the download page for you.
 
 1. Download the [ZIP](https://github.com/Daanmal/ZermeloAlert/archive/refs/heads/main.zip) and extract it to a folder you will remember, such as Documents. Do not run the app from inside the ZIP preview.
 2. Start the installer:
@@ -78,7 +78,7 @@ Already have Node.js, or prefer a script? **[ZermeloAlert-Setup.bat](https://git
    - **Linux:** open a terminal in the folder and run `bash install.sh`.
 3. Wait until the installer says the app is ready. It downloads the libraries once, starts Zermelo Alert, offers **Start when I sign in**, and opens the dashboard. If no browser opens, go to <http://127.0.0.1:3000>.
 
-On macOS and Linux the installer may keep its terminal window open; once start-at-login is on, the app keeps running without it. Run the same command again to start the app later. If Zermelo Alert is already running, the installer opens the existing dashboard instead of starting a second copy.
+Keep that window open while you want warnings; press Ctrl+C to stop. If you turned on **Start when I sign in**, the app starts again by itself after you sign in. You can also run the same command again later. If Zermelo Alert is already running, the installer opens the existing dashboard instead of starting a second copy.
 
 ### Manual installer (advanced)
 
@@ -151,19 +151,19 @@ For warnings throughout the day, run the app on something that stays on: an old 
 
 ## Updating the app
 
-**Installed with the automated installer:** open the **App** card and press **Update app**. The app asks GitHub for the latest published release, downloads that release's attached setup script, and runs it hidden. The setup keeps `data/` and `node_modules/`, restarts the app, and the dashboard reopens when it is ready. The App card shows the installed and latest version and links to the release notes.
+**Windows setup (`ZermeloAlert-Setup.exe` or `ZermeloAlert-Setup.bat`):** open the **App** card and press **Update app**. The app asks GitHub for the latest published release, downloads that release's attached setup script, and runs it hidden. The setup keeps `data/` and `node_modules/`, restarts the app, and the dashboard reopens when it is ready. The App card shows the installed and latest version and links to the release notes.
 
 You can also run the installer again yourself: **[ZermeloAlert-Setup.exe](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.exe)** or **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)**. Stop the app first with **Stop app**; your Zermelo link, settings and warning history are kept.
 
 The update download is tied to the release: the updater only accepts the setup script attached to the release and refuses a release without one. It does not download the `main` branch. As with any self-update, the app trusts GitHub over HTTPS; keep the release publishing account secure.
 
-**Installed with the manual installer:** stop the app, extract the new ZIP into a new folder, copy your old `data/` folder into it, and start the app from there. If you use git, run `git pull`, `npm ci` when `package.json` changed, then `npm start`.
+**ZIP install (macOS, Linux, or a Windows folder you extracted yourself):** this copy has no **Update app** button. Stop the app, download the new ZIP, extract it into a new folder, copy your old `data/` folder into it, and start the app from there with **Install Zermelo Alert.bat** (Windows), **Install Zermelo Alert.command** (macOS), `bash install.sh` (Linux), or `npm ci` and `npm start`. If you use git, run `git pull` and `npm ci` when `package.json` changed, then `npm start`.
 
 ## Troubleshooting
 
 | Problem | What to try |
 | --- | --- |
-| `node` or `npm` is not recognized | The manual installer and `ZermeloAlert-Setup.bat` need Node.js. Install the **LTS** version from <https://nodejs.org/en/download>, open a new terminal, and run `node --version`. On Windows make sure **Add to PATH** is selected. |
+| `node` or `npm` is not recognized | The `.bat` script, the macOS/Linux installer and the manual installer need Node.js. Install the **LTS** version from <https://nodejs.org/en/download>, open a new terminal, and run `node --version`. On Windows make sure **Add to PATH** is selected. |
 | Windows shows “Windows protected your PC” | Choose **More info**, then **Run anyway**. If that is missing, right-click the file → **Properties** → **Unblock** → **OK**. |
 | The installer cannot download the libraries | Check the internet connection and run it again. School or company Wi-Fi can block npm; try another network. |
 | The installer says the app is already running | Zermelo Alert is open in another window and the installer opened its dashboard. Use that window, or press **Stop app** and run the installer again. |
@@ -189,7 +189,7 @@ The update download is tied to the release: the updater only accepts the setup s
 
 ### Requirements
 
-- Node.js **20.11 or newer**. The Windows `ZermeloAlert-Setup.exe` includes it; the ZIP, the `.bat` script and the manual installer use the Node.js on your computer.
+- Node.js **20.11 or newer**. The Windows `ZermeloAlert-Setup.exe` includes it; every other route — the `.bat` script, the ZIP and its installer, and the manual installer — uses the Node.js on your computer.
 - One direct runtime dependency, Express, installed by `npm ci` / `npm install`.
 - Outbound access to each Zermelo portal and each ntfy server.
 - No database, no build step and no external service besides Zermelo, ntfy, and GitHub for app updates.
