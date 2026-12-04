@@ -29,6 +29,16 @@ describe('Windows release installer', () => {
     assert.match(workflow, /timeout-minutes: 60/)
   })
 
+  it('runs every action on the current Node.js runtime', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /actions\/checkout@v7/)
+    assert.match(workflow, /actions\/setup-node@v7/)
+    assert.match(workflow, /softprops\/action-gh-release@v3/)
+    assert.doesNotMatch(workflow, /actions\/checkout@v4/)
+    assert.doesNotMatch(workflow, /actions\/setup-node@v4/)
+    assert.doesNotMatch(workflow, /softprops\/action-gh-release@v2/)
+  })
+
   it('only treats a missing release as unpublished', () => {
     const workflow = read('.github/workflows/release.yml')
     assert.match(workflow, /\*"HTTP 404"\*/)

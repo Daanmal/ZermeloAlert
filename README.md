@@ -11,7 +11,7 @@ It is a small program that runs on your own computer. You do not need to know ho
 - A lesson is **cancelled**, or a cancelled lesson first appears in the timetable.
 - A lesson **disappears** from the timetable, with its last known time, teacher and room.
 - A lesson's **time**, **room**, **teacher** or **group** changes, with the old and new value in the notification.
-- A **new lesson** appears after the baseline check, for example a substitution or a free hour that became a lesson.
+- A **new lesson** appears inside the timetable the app has already seen after the baseline check, for example a substitution or a free hour that became a lesson. A lesson that only scrolls into the 14-day window is the normal timetable and is not announced.
 - The lesson **content** changes. This is off by default because schools edit homework text often; turn it on per destination if you want it.
 - Several changes to one lesson are combined into one push.
 - Every warning type has its own switch, **per destination**. One phone can get cancellations and room changes, while another only gets cancellations.
@@ -218,9 +218,9 @@ npm test
 3. Every check calls `GET /api/v3/appointments` for the window from 12 hours ago to 14 days ahead.
 4. `GET /api/v3/liveschedule` adds choice and self-study hours that the appointment list does not contain. If it fails, the normal timetable is still checked.
 5. The newest appointment version per `appointmentInstance` wins.
-6. The watcher compares each appointment with the last saved record. A cancellation, removal, new lesson, or time/room/teacher/group/content change is queued **per destination**. Several changes to one lesson are merged, and a cancellation supersedes other changes.
+6. The watcher compares each appointment with the last saved record. A cancellation, removal, new lesson, or time/room/teacher/group/content change is queued **per destination**. Several changes to one lesson are merged, and a cancellation supersedes other changes. A lesson only counts as new when it appears inside the part of the timetable the previous check already covered; anything beyond that horizon was simply not visible yet and is recorded quietly.
 7. A destination that is quiet, disabled, filtered out, or failing keeps its own queue. A delivered destination does not repeat the warning when the other retries. Queues survive a restart.
-8. The first check after connecting records the baseline and sends nothing for pre-existing lessons. Later checks warn about new changes.
+8. The first check after connecting records the baseline and sends nothing for pre-existing lessons. Later checks warn about new changes. After the app was off for a while, lessons beyond the last watched window are recorded quietly instead of being announced as new.
 9. If five or more lessons vanish in one check, removals are held for one confirmation check before pushing, so a temporary empty response cannot flood the phone.
 10. Pushes go to ntfy as JSON. Each destination's language, template and priority are applied independently.
 11. Failed pushes stay pending and retry on the next check. History entries record per-destination delivery, error and attempt count.
@@ -328,12 +328,12 @@ HOST=0.0.0.0 PORT=3000 npm start
 
 ## Publishing a release
 
-The version in `package.json` is `2.0.0`. The release workflow publishes the release by itself: bump `version` in `package.json` (and `package-lock.json`), commit, and push to `main`. The workflow tags that commit `v<version>`, runs the tests, builds the Windows setup files and publishes the GitHub release.
+The version in `package.json` is `2.0.1`. The release workflow publishes the release by itself: bump `version` in `package.json` (and `package-lock.json`), commit, and push to `main`. The workflow tags that commit `v<version>`, runs the tests, builds the Windows setup files and publishes the GitHub release.
 
 ```text
-npm version 2.0.1 --no-git-tag-version
+npm version 2.0.2 --no-git-tag-version
 git add package.json package-lock.json
-git commit -m "Release 2.0.1"
+git commit -m "Release 2.0.2"
 git push origin main
 ```
 

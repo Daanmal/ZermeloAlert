@@ -115,6 +115,7 @@ function seedStore(store) {
 function harness({
   appointments,
   liveschedule = [],
+  now = () => NOW * 1000,
   notifications = {
     enabled: true,
     topic: 'test-topic',
@@ -215,11 +216,22 @@ function harness({
     notifier,
     pollMs: 60_000,
     timeZone: 'Europe/Amsterdam',
-    now: () => NOW * 1000,
+    now,
     logger: { warn() {} },
   })
 
   return { state, watcher, sent, notifier, store }
+}
+
+/** A clock the tests can move forward to let the fetched window slide. */
+function advancingClock(startSeconds = NOW) {
+  let clockMs = startSeconds * 1000
+  return {
+    now: () => clockMs,
+    advance(seconds) {
+      clockMs += seconds * 1000
+    },
+  }
 }
 
 describe('planAlerts', () => {
@@ -294,6 +306,56 @@ describe('planAlerts', () => {
     })
 
     assert.equal(alerts.length, 1)
+  })
+
+  it('only calls a lesson new when it was inside the timetable already watched', () => {
+    const horizon = NOW + 14 * 24 * 60 * 60
+    const cases = [
+      { label: 'inside the watched window', start: NOW + 3600, alerts: 1 },
+      { label: 'right at the previous horizon', start: horizon, alerts: 1 },
+      { label: 'beyond the previous horizon', start: horizon + 24 * 60 * 60, alerts: 0 },
+    ]
+
+    for (const { label, start, alerts } of cases) {
+      const result = planAlerts({
+        lessons: [lesson({ key: 'case', cancelled: false, start, end: start + 3600 })],
+        previous: {},
+        baseline: true,
+        nowSeconds: NOW,
+        knownUntil: horizon,
+      })
+
+      assert.equal(result.alerts.length, alerts, label)
+      assert.equal(result.next.case.snapshot.start, start, `${label} is recorded for later checks`)
+    }
+  })
+
+  it('keeps quiet on later checks about a lesson recorded at the window edge', () => {
+    const horizon = NOW + 14 * 24 * 60 * 60
+    const edge = lesson({
+      key: 'edge',
+      cancelled: false,
+      start: horizon + 24 * 60 * 60,
+      end: horizon + 25 * 60 * 60,
+    })
+    const first = planAlerts({
+      lessons: [edge],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+      knownUntil: horizon,
+    })
+    assert.equal(first.alerts.length, 0, 'the normal timetable must not be announced')
+    assert.deepEqual(first.next.edge.pending, [])
+
+    const followUp = planAlerts({
+      lessons: [edge],
+      previous: first.next,
+      baseline: true,
+      nowSeconds: NOW + 60,
+      knownUntil: horizon + 60,
+    })
+    assert.equal(followUp.alerts.length, 0)
   })
 
   it('warns about room, teacher, time and group changes', () => {
@@ -1295,6 +1357,121 @@ describe('Watcher', () => {
       state.alerts[0].events.map((event) => event.kind),
       ['added'],
     )
+  })
+
+  it('quietly records the normal timetable that scrolls in, then warns about changes', async () => {
+    const day = 24 * 60 * 60
+    const clock = advancingClock()
+    const appointments = [apiAppointment({ id: 1, appointmentInstance: 'today' })]
+    const { watcher, state, sent } = harness({ appointments, now: clock.now })
+    const first = await watcher.check('test')
+
+    assert.equal(first.alerts, 0)
+    assert.equal(sent.length, 0)
+
+    // A day later the fetched window reaches one day further ahead. The first
+    // lesson of that new day is ordinary timetable, not a substitution.
+    clock.advance(day)
+    appointments.push(
+      apiAppointment({
+        id: 2,
+        appointmentInstance: 'edge',
+        start: NOW + 15 * day - 60,
+        end: NOW + 15 * day,
+        subjects: ['Frans'],
+        teachers: ['Bakker'],
+        locations: ['101'],
+      }),
+    )
+    const result = await watcher.check('test')
+
+    assert.equal(result.ok, true)
+    assert.equal(result.alerts, 0)
+    assert.equal(sent.length, 0)
+    assert.deepEqual(state.appointments.edge.pending, [])
+    assert.equal(state.appointments.edge.snapshot.subject, 'Frans', 'the lesson is recorded for later checks')
+
+    // A change to that quietly recorded lesson is a real change and still warns.
+    appointments[1] = apiAppointment({
+      id: 3,
+      appointmentInstance: 'edge',
+      start: NOW + 15 * day - 60,
+      end: NOW + 15 * day,
+      subjects: ['Frans'],
+      teachers: ['Bakker'],
+      locations: ['102'],
+      lastModified: 400,
+    })
+    const changed = await watcher.check('test')
+
+    assert.equal(changed.alerts, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'Room changed: Frans')
+    assert.match(sent[0].message, /Room: 101 → 102/)
+  })
+
+  it('announces a genuinely new lesson inside the window after the window moved', async () => {
+    const day = 24 * 60 * 60
+    const clock = advancingClock()
+    const appointments = [apiAppointment({ id: 1, appointmentInstance: 'today' })]
+    const { watcher, state, sent } = harness({ appointments, now: clock.now })
+    await watcher.check('test')
+
+    clock.advance(day)
+    appointments.push(
+      apiAppointment({
+        id: 2,
+        appointmentInstance: 'substitution',
+        start: NOW + 3 * day,
+        end: NOW + 3 * day + 3600,
+        subjects: ['Frans'],
+        teachers: ['Bakker'],
+        locations: ['101'],
+      }),
+    )
+    const result = await watcher.check('test')
+
+    assert.equal(result.alerts, 1, 'a substitution inside the watched timetable still warns')
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, 'New lesson: Frans')
+    assert.deepEqual(
+      state.alerts[0].events.map((event) => event.kind),
+      ['added'],
+    )
+  })
+
+  it('records the timetable quietly after a pause longer than the fetched window', async () => {
+    const day = 24 * 60 * 60
+    const clock = advancingClock()
+    const appointments = []
+    const { watcher, state, sent } = harness({ appointments, now: clock.now })
+    await watcher.check('test')
+
+    // Three weeks off: everything in view is beyond the window watched before
+    // the pause, so it becomes the new quiet baseline instead of a push storm.
+    clock.advance(21 * day)
+    appointments.push(
+      apiAppointment({
+        id: 1,
+        appointmentInstance: 'after-pause',
+        start: NOW + 21 * day + 3600,
+        end: NOW + 21 * day + 7200,
+      }),
+      apiAppointment({
+        id: 2,
+        appointmentInstance: 'after-pause-2',
+        start: NOW + 22 * day + 3600,
+        end: NOW + 22 * day + 7200,
+        subjects: ['Frans'],
+      }),
+    )
+    const result = await watcher.check('test')
+
+    assert.equal(result.ok, true)
+    assert.equal(result.alerts, 0)
+    assert.equal(sent.length, 0)
+    assert.equal(state.appointments['after-pause'].snapshot.subject, 'Nederlands')
+    assert.equal(state.appointments['after-pause-2'].snapshot.subject, 'Frans')
   })
 
   it('announces content changes only when that destination asks for them', async () => {

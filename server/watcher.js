@@ -232,12 +232,18 @@ function clearQueues(record) {
  * Anything detected but not yet sent stays queued per destination, so one failed
  * or quiet destination does not repeat a warning on the destinations that
  * already received it.
+ *
+ * The timetable is fetched for a fixed window that moves forward every check.
+ * `knownUntil` is the end of the window the previous check covered: a lesson
+ * that first appears beyond it was always on the timetable and only came into
+ * view, so it is recorded without an `added` warning.
  */
 export function planAlerts({
   lessons,
   previous = {},
   baseline = false,
   nowSeconds,
+  knownUntil = null,
   targets = [],
   enabled = null,
   includeStudyHours = true,
@@ -305,9 +311,15 @@ export function planAlerts({
     } else if (baseline && lesson.cancelled) {
       ;({ queues, global } = addEvents(queues, global, targetList, [{ kind: 'cancelled', since: nowSeconds }]))
     } else if (!earlier && baseline && lesson.valid !== false) {
-      // A lesson that was not on the timetable before is a substitution or a
-      // free hour that became a lesson. It is announced once, like a change.
-      ;({ queues, global } = addEvents(queues, global, targetList, [{ kind: 'added', since: nowSeconds }]))
+      // A lesson inside the part of the timetable the previous check already
+      // covered is a substitution or a free hour that became a lesson. A
+      // lesson beyond that horizon was always there; the 14-day fetch window
+      // simply reached it. Calling that one new would warn about the normal
+      // timetable every time another day scrolls into view.
+      const onlyJustVisible = Number.isFinite(knownUntil) && lesson.start > knownUntil
+      if (!onlyJustVisible) {
+        ;({ queues, global } = addEvents(queues, global, targetList, [{ kind: 'added', since: nowSeconds }]))
+      }
     }
 
     // A cancellation supersedes changes; a returned lesson drops a stale
@@ -766,11 +778,18 @@ export class Watcher {
 
       const baseline = typeof account.baselineAt === 'number'
       const targets = targetsForAccount(state, accountId)
+      // The previous check fetched up to its own start plus the watch window.
+      // Anything later than that was not covered yet and must not be mistaken
+      // for a lesson that was just added.
+      const knownUntil = Number.isFinite(account.lastCheckAt)
+        ? Math.floor(account.lastCheckAt / 1000) + this.#watchDays * 24 * 60 * 60
+        : null
       const { alerts, next } = planAlerts({
         lessons,
         previous: account.appointments ?? {},
         baseline,
         nowSeconds,
+        knownUntil,
         targets,
         includeStudyHours: state.watcher?.includeStudyHours !== false,
       })
