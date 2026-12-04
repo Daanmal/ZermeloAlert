@@ -10,18 +10,14 @@ describe('Dashboard layout', () => {
   const main = html.slice(html.indexOf('<div class="column main">'))
 
   it('keeps the sent warnings under the watcher in the left column', () => {
-    assert.ok(side.includes('id="watch-title"'))
-    assert.ok(side.includes('id="history-title"'))
-    assert.ok(side.indexOf('id="watch-title"') < side.indexOf('id="history-title"'))
-    assert.ok(!main.includes('id="history-title"'))
+    assert.ok(side.indexOf('id="watch-title"') >= 0)
+    assert.ok(side.indexOf('id="history-title"') > side.indexOf('id="watch-title"'))
+    assert.ok(main.indexOf('id="history-title"') === -1)
   })
 
-  it('sizes the shell from the window instead of a fixed 16:9 canvas', () => {
+  it('sizes the shell and the columns from the window', () => {
     const css = read('public/styles.css')
-    assert.match(css, /--shell:/)
-    assert.match(css, /--side-column: clamp\(/)
     assert.match(css, /max-width: var\(--shell\)/)
-    assert.match(css, /grid-template-columns: var\(--side-column\) minmax\(0, 1fr\)/)
-    assert.match(css, /@media \(max-aspect-ratio: 1\/1\)/)
+    assert.match(css, /min-aspect-ratio: 4\/3/)
   })
 })

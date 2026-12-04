@@ -181,6 +181,7 @@ h1 {
 }
 
 .card {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -205,6 +206,7 @@ h2 {
 
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -700,18 +702,6 @@ h2 {
   padding-bottom: 0;
 }
 
-.dot {
-  width: 8px;
-  height: 8px;
-  margin-top: 6px;
-  border-radius: 50%;
-  background: var(--danger);
-}
-
-.dot.muted {
-  background: #c3c9d6;
-}
-
 .history-title {
   margin: 0;
   font-size: 13.5px;
@@ -738,13 +728,6 @@ h2 {
   margin: 5px 0 0;
   font-size: 12.5px;
   color: var(--ink);
-}
-
-.history-item time {
-  font-size: 11.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .toast {
@@ -1133,11 +1116,49 @@ h2 {
   }
 }
 
-/* A window that is taller than it is wide — portrait, 4:3 or a narrow split view —
-   reads better as one column than as two cramped ones. */
+/* Wide windows keep the whole dashboard on one screen: both columns fill the
+   window height and scroll on their own, so a 16:10 window shows more of the
+   timetable and of the settings than a 16:9 window of the same width. */
+@media (min-width: 901px) and (min-height: 640px) and (min-aspect-ratio: 4/3) {
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .topbar {
+    flex: 0 0 auto;
+  }
+
+  .layout {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    padding-bottom: 24px;
+  }
+
+  .column {
+    min-height: 0;
+    align-content: start;
+    overflow-y: auto;
+  }
+}
+
+/* A window that is taller than it is wide — a portrait screen or a narrow split
+   view — reads better as one column than as two cramped ones. */
 @media (max-aspect-ratio: 1/1) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar-inner {
+    flex-wrap: wrap;
   }
 }
 
