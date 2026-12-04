@@ -52,6 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
@@ -64,6 +65,21 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # An existing tag is only trusted when its own package.json carries this
+          # version. A tag left by a hand-made draft release at an older commit
+          # would otherwise publish that older code under this version. Such a tag
+          # is moved to the pushed commit and the release is rebuilt from it.
+          stale_tag=false
+          if timeout 60 git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null 2>&1; then
+            manifest=$(timeout 90 gh api "repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${TAG}" --jq '.content' | tr -d '\n' | base64 -d)
+            tag_version=$(printf '%s' "$manifest" | jq -r '.version // empty')
+            if [ "$tag_version" != "$VERSION" ]; then
+              echo "${TAG} carries version ${tag_version:-unknown}, not ${VERSION}; moving it to ${GITHUB_SHA}."
+              timeout 90 gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+                --field sha="${GITHUB_SHA}" --field force=true > /dev/null
+              stale_tag=true
+            fi
+          fi
           # A failed request must not look like "no release yet": publishing again would
           # replace the name, body and assets of a release that already exists. A release
           # that is missing an asset is rebuilt, so a half-finished publish heals itself.
@@ -71,12 +87,16 @@ jobs:
             missing=$(printf '%s' "$response" | jq -r '
               ["ZermeloAlert-Setup.exe", "ZermeloAlert-Setup.bat", "ZermeloAlertWin.bat"] - [.assets[].name]
               | join(", ")')
-            if [ -z "$missing" ]; then
+            if [ -z "$missing" ] && [ "$stale_tag" != true ]; then
               echo "${TAG} is already published; nothing to build."
               echo "release=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "${TAG} is published without ${missing}; rebuilding it."
+            if [ "$stale_tag" = true ]; then
+              echo "${TAG} was moved to ${GITHUB_SHA}; rebuilding it."
+            else
+              echo "${TAG} is published without ${missing}; rebuilding it."
+            fi
           else
             case "$response" in
               *"HTTP 404"*) echo "${TAG} has no release yet." ;;

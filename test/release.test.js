@@ -55,6 +55,15 @@ describe('Windows release installer', () => {
     assert.match(workflow, /is published without \$\{missing\}; rebuilding it/)
   })
 
+  it('moves an existing tag that carries another version', () => {
+    const workflow = read('.github/workflows/release.yml')
+    assert.match(workflow, /contents\/package\.json\?ref=\$\{TAG\}/)
+    assert.match(workflow, /carries version \$\{tag_version:-unknown\}, not \$\{VERSION\}/)
+    assert.match(workflow, /git\/refs\/tags\/\$\{TAG\}" \\\n\s*--field sha="\$\{GITHUB_SHA\}" --field force=true/)
+    assert.match(workflow, /\[ -z "\$missing" \] && \[ "\$stale_tag" != true \]/)
+    assert.match(workflow, /was moved to \$\{GITHUB_SHA\}; rebuilding it/)
+  })
+
   it('survives a tag that another run created first', () => {
     const workflow = read('.github/workflows/release.yml')
     assert.match(workflow, /\*"HTTP 422"\*/)

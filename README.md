@@ -344,7 +344,7 @@ git tag -a v2.0.0 -m "Zermelo Alert 2.0.0"
 git push origin v2.0.0
 ```
 
-A version that already has a published release is skipped, so an ordinary push to `main` runs one short job and nothing else. A build that failed after its tag was created is retried by the next push to `main`, which publishes that tag. You can also start the workflow from **Actions** → **Windows installer** → **Run workflow**: it tags the current `main` when the tag is still missing, otherwise it builds the existing tag. The tag is created with the workflow token, which does not start a second workflow run, so the run that creates the tag also publishes it.
+A version that already has a published release is skipped, so an ordinary push to `main` runs one short job and nothing else. An existing tag is only reused when its own `package.json` carries that same version; a tag left by a hand-made draft release at another commit is moved to the pushed commit and rebuilt, so a release cannot ship older code under a new version. A build that failed after its tag was created is retried by the next push to `main`, which publishes that tag. You can also start the workflow from **Actions** → **Windows installer** → **Run workflow**: it tags the current `main` when the tag is still missing, otherwise it builds the existing tag. The tag is created with the workflow token, which does not start a second workflow run, so the run that creates the tag also publishes it.
 
 Release notes come from `.github/release-notes/<tag>.md` when that file exists, otherwise GitHub's generated notes are used. Editing that file and pushing to `main` replaces the notes of a release that is already published, without rebuilding it.
 
