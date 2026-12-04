@@ -1,5 +1,8 @@
 @echo off
 setlocal EnableExtensions
+set "HIDDEN="
+if /i "%~1"=="/hidden" set "HIDDEN=1"
+set "STOP_CODE=0"
 title Zermelo Alert setup
 
 rem One-file Windows setup for Zermelo Alert.
@@ -77,14 +80,15 @@ if not exist "%INSTALL_DIR%\Install Zermelo Alert.bat" goto copy_failed
 rd /s /q "%TEMP_ROOT%" >nul 2>&1
 
 rem The dashboard updater passes /hidden so the app comes back in the
-rem background, without leaving a console window behind. Close the whole
-rem command process here: the updater called this script from a temporary
-rem update.cmd, and letting that call return would make it delete itself
-rem and cmd.exe report "The batch file cannot be found.".
-if /i "%~1"=="/hidden" (
+rem background, without leaving a console window behind. Every hidden exit
+rem closes the whole command process: the updater called this script from a
+rem temporary update.cmd, and letting that call return would make it delete
+rem itself and cmd.exe report "The batch file cannot be found.".
+if defined HIDDEN (
   if exist "%INSTALL_DIR%\Start Zermelo Alert.vbs" (
     start "" "%INSTALL_DIR%\Start Zermelo Alert.vbs"
-    exit
+    set "STOP_CODE=0"
+    goto :stop
   )
 )
 
@@ -94,7 +98,8 @@ echo.
 cd /d "%INSTALL_DIR%"
 call "%INSTALL_DIR%\Install Zermelo Alert.bat"
 set "STATUS=%ERRORLEVEL%"
-exit /b %STATUS%
+set "STOP_CODE=%STATUS%"
+goto :stop
 
 :app_running
 echo.
@@ -102,7 +107,8 @@ echo Zermelo Alert is already running.
 echo Stop it with "Stop app" in the dashboard, then run this setup again.
 echo.
 pause
-exit /b 1
+set "STOP_CODE=1"
+goto :stop
 
 :no_localappdata
 echo.
@@ -110,7 +116,8 @@ echo Windows did not report the LOCALAPPDATA folder, so the app cannot be instal
 echo Run this setup while signed in to Windows as yourself.
 echo.
 pause
-exit /b 1
+set "STOP_CODE=1"
+goto :stop
 
 :temp_failed
 echo.
@@ -119,7 +126,8 @@ echo   %TEMP_ROOT%
 echo Close any program using it, or empty your temporary files, then try again.
 echo.
 pause
-exit /b 1
+set "STOP_CODE=1"
+goto :stop
 
 :download_failed
 if exist "%TEMP_ROOT%" rd /s /q "%TEMP_ROOT%" >nul 2>&1
@@ -129,7 +137,8 @@ echo Check the internet connection and try again.
 echo If a school or company network blocks GitHub, try another network.
 echo.
 pause
-exit /b 1
+set "STOP_CODE=1"
+goto :stop
 
 :extract_failed
 if exist "%TEMP_ROOT%" rd /s /q "%TEMP_ROOT%" >nul 2>&1
@@ -138,7 +147,8 @@ echo The downloaded ZIP could not be used. It may be incomplete or damaged.
 echo Check the internet connection and run this setup again.
 echo.
 pause
-exit /b 1
+set "STOP_CODE=1"
+goto :stop
 
 :install_failed
 if exist "%TEMP_ROOT%" rd /s /q "%TEMP_ROOT%" >nul 2>&1
@@ -148,7 +158,8 @@ echo   %INSTALL_DIR%
 echo Check that you can write to that folder, then try again.
 echo.
 pause
-exit /b 1
+set "STOP_CODE=1"
+goto :stop
 
 :copy_failed
 if exist "%TEMP_ROOT%" rd /s /q "%TEMP_ROOT%" >nul 2>&1
@@ -158,4 +169,11 @@ echo   %INSTALL_DIR%
 echo Close Zermelo Alert and any program using that folder, then try again.
 echo.
 pause
-exit /b 1
+set "STOP_CODE=1"
+goto :stop
+
+:stop
+rem In hidden mode, close the updater's command process instead of returning
+rem to its temporary batch file.
+if defined HIDDEN exit
+exit /b %STOP_CODE%

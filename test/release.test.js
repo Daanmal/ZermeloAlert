@@ -167,8 +167,31 @@ describe('Windows setup script', () => {
   })
 
   it('closes the updater console before its batch file deletes itself', () => {
-    assert.match(setup, /start "" "%INSTALL_DIR%\\Start Zermelo Alert\.vbs"\r?\n\s*exit\r?\n/)
-    assert.doesNotMatch(setup, /start "" "%INSTALL_DIR%\\Start Zermelo Alert\.vbs"\r?\n\s*exit \/b 0/)
+    assert.match(
+      setup,
+      /start "" "%INSTALL_DIR%\\Start Zermelo Alert\.vbs"\r?\n\s*set "STOP_CODE=0"\r?\n\s*goto :stop\r?\n/,
+    )
+    assert.doesNotMatch(setup, /start "" "%INSTALL_DIR%\\Start Zermelo Alert\.vbs"\r?\n\s*exit/)
+  })
+
+  it('closes the updater console on every hidden exit, including errors', () => {
+    assert.match(setup, /set "HIDDEN="\r?\nif \/i "%~1"=="\/hidden" set "HIDDEN=1"/)
+    assert.match(setup, /set "HIDDEN=1"\r?\nset "STOP_CODE=0"/)
+    assert.match(setup, /:stop\r?\n[\s\S]*?if defined HIDDEN exit\r?\nexit \/b %STOP_CODE%/)
+    assert.match(setup, /set "STATUS=%ERRORLEVEL%"\r?\nset "STOP_CODE=%STATUS%"\r?\ngoto :stop/)
+    assert.doesNotMatch(setup, /call :stop/)
+    assert.doesNotMatch(setup, /exit \/b 1/)
+    for (const label of [
+      'app_running',
+      'no_localappdata',
+      'temp_failed',
+      'download_failed',
+      'extract_failed',
+      'install_failed',
+      'copy_failed',
+    ]) {
+      assert.match(setup, new RegExp(`:${label}\\r?\\n[\\s\\S]*?goto :stop`))
+    }
   })
 
   it('does not track the main branch commit', () => {

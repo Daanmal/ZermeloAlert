@@ -1,6 +1,6 @@
 {
   "name": "zermelo-alert",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "private": true,
   "type": "module",
   "description": "Watches your Zermelo timetable and sends push warnings when lessons are cancelled, change or disappear.",
