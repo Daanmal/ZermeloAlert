@@ -17,6 +17,10 @@
   --warn-bg: #fffaeb;
   --radius: 16px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.04);
+  /* The shell follows the window instead of a fixed 16:9 canvas, so a 16:10
+     laptop or a wide desktop is filled instead of leaving wide margins. */
+  --shell: 1400px;
+  --side-column: clamp(320px, 26vw, 408px);
 }
 
 * {
@@ -70,7 +74,7 @@ a:hover {
 }
 
 .topbar-inner {
-  max-width: 1160px;
+  max-width: var(--shell);
   margin: 0 auto;
   padding: 14px 24px;
   display: flex;
@@ -161,11 +165,11 @@ h1 {
 }
 
 .layout {
-  max-width: 1160px;
+  max-width: var(--shell);
   margin: 0 auto;
   padding: 24px 24px 64px;
   display: grid;
-  grid-template-columns: minmax(300px, 372px) minmax(0, 1fr);
+  grid-template-columns: var(--side-column) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
@@ -681,8 +685,8 @@ h2 {
 
 .history-item {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
   padding: 12px 0;
   border-top: 1px solid var(--line);
 }
@@ -1126,6 +1130,14 @@ h2 {
 
   .column {
     gap: 16px;
+  }
+}
+
+/* A window that is taller than it is wide — portrait, 4:3 or a narrow split view —
+   reads better as one column than as two cramped ones. */
+@media (max-aspect-ratio: 1/1) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
