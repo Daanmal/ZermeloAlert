@@ -236,7 +236,9 @@ function clearQueues(record) {
  * The timetable is fetched for a fixed window that moves forward every check.
  * `knownUntil` is the end of the window the previous check covered: a lesson
  * that first appears beyond it was always on the timetable and only came into
- * view, so it is recorded without an `added` warning.
+ * view, so it is recorded without an `added` warning. A cancelled lesson is
+ * the exception: it is announced when it first appears, even beyond that
+ * horizon, because the cancellation itself is news.
  */
 export function planAlerts({
   lessons,
