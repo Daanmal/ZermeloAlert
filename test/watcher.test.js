@@ -308,6 +308,38 @@ describe('planAlerts', () => {
     assert.equal(alerts.length, 1)
   })
 
+  it('records a pre-cancelled lesson beyond the watched window without warning', () => {
+    const horizon = NOW + 14 * 24 * 60 * 60
+    const { alerts, next } = planAlerts({
+      lessons: [lesson({ key: 'pre-cancelled', start: horizon + 24 * 60 * 60, end: horizon + 25 * 60 * 60 })],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+      knownUntil: horizon,
+    })
+
+    assert.equal(alerts.length, 0)
+    assert.equal(next['pre-cancelled'].snapshot.cancelled, true)
+    assert.deepEqual(next['pre-cancelled'].pending, [])
+  })
+
+  it('still warns about a lesson that is cancelled inside the watched window', () => {
+    const horizon = NOW + 14 * 24 * 60 * 60
+    const { alerts } = planAlerts({
+      lessons: [lesson({ key: 'new-cancelled', start: NOW + 3600, end: NOW + 7200 })],
+      previous: {},
+      baseline: true,
+      nowSeconds: NOW,
+      knownUntil: horizon,
+    })
+
+    assert.equal(alerts.length, 1)
+    assert.deepEqual(
+      alerts[0].events.map((event) => event.kind),
+      ['cancelled'],
+    )
+  })
+
   it('only calls a lesson new when it was inside the timetable already watched', () => {
     const horizon = NOW + 14 * 24 * 60 * 60
     const cases = [
@@ -1408,6 +1440,32 @@ describe('Watcher', () => {
     assert.equal(sent.length, 1)
     assert.equal(sent[0].title, 'Room changed: Frans')
     assert.match(sent[0].message, /Room: 101 → 102/)
+  })
+
+  it('quietly records a pre-cancelled lesson that scrolls into the window', async () => {
+    const day = 24 * 60 * 60
+    const clock = advancingClock()
+    const appointments = [apiAppointment({ id: 1, appointmentInstance: 'today' })]
+    const { watcher, state, sent } = harness({ appointments, now: clock.now })
+    await watcher.check('test')
+
+    clock.advance(day)
+    appointments.push(
+      apiAppointment({
+        id: 2,
+        appointmentInstance: 'cancelled-edge',
+        start: NOW + 15 * day - 60,
+        end: NOW + 15 * day,
+        cancelled: true,
+      }),
+    )
+    const result = await watcher.check('test')
+
+    assert.equal(result.ok, true)
+    assert.equal(result.alerts, 0, 'the standard timetable must not be announced')
+    assert.equal(sent.length, 0)
+    assert.equal(state.appointments['cancelled-edge'].snapshot.cancelled, true, 'the lesson is recorded for later checks')
+    assert.deepEqual(state.appointments['cancelled-edge'].pending, [])
   })
 
   it('announces a genuinely new lesson inside the window after the window moved', async () => {

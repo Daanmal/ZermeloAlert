@@ -308,17 +308,18 @@ export function planAlerts({
           content: contentComparable,
         }),
       ))
-    } else if (baseline && lesson.cancelled) {
-      ;({ queues, global } = addEvents(queues, global, targetList, [{ kind: 'cancelled', since: nowSeconds }]))
-    } else if (!earlier && baseline && lesson.valid !== false) {
+    } else if (baseline && (lesson.cancelled || lesson.valid !== false)) {
       // A lesson inside the part of the timetable the previous check already
-      // covered is a substitution or a free hour that became a lesson. A
-      // lesson beyond that horizon was always there; the 14-day fetch window
-      // simply reached it. Calling that one new would warn about the normal
-      // timetable every time another day scrolls into view.
+      // covered is a substitution, a free hour that became a lesson, or a
+      // cancellation that just appeared. A lesson beyond that horizon was
+      // always there; the 14-day fetch window simply reached it. Calling that
+      // one new would warn about the normal timetable every time another day
+      // scrolls into view. A lesson that was already cancelled is no change
+      // either, so it gets the same quiet treatment when it scrolls in.
       const onlyJustVisible = Number.isFinite(knownUntil) && lesson.start > knownUntil
       if (!onlyJustVisible) {
-        ;({ queues, global } = addEvents(queues, global, targetList, [{ kind: 'added', since: nowSeconds }]))
+        const kind = lesson.cancelled ? 'cancelled' : 'added'
+        ;({ queues, global } = addEvents(queues, global, targetList, [{ kind, since: nowSeconds }]))
       }
     }
 
