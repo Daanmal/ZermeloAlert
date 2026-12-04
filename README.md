@@ -8,7 +8,7 @@ It is a small program that runs on your own computer. You do not need to know ho
 
 ## What it warns you about
 
-- A lesson is **cancelled**, or a cancelled lesson first appears in the timetable the app already watched. A lesson that was already cancelled and only scrolls into the 14-day window is recorded quietly.
+- A lesson is **cancelled**, or a cancelled lesson first appears in the timetable, even when it only scrolls into the 14-day window.
 - A lesson **disappears** from the timetable, with its last known time, teacher and room.
 - A lesson's **time**, **room**, **teacher** or **group** changes, with the old and new value in the notification.
 - A **new lesson** appears inside the timetable the app has already seen after the baseline check, for example a substitution or a free hour that became a lesson. A lesson that only scrolls into the 14-day window is the normal timetable and is not announced.
@@ -218,7 +218,7 @@ npm test
 3. Every check calls `GET /api/v3/appointments` for the window from 12 hours ago to 14 days ahead.
 4. `GET /api/v3/liveschedule` adds choice and self-study hours that the appointment list does not contain. If it fails, the normal timetable is still checked.
 5. The newest appointment version per `appointmentInstance` wins.
-6. The watcher compares each appointment with the last saved record. A cancellation, removal, new lesson, or time/room/teacher/group/content change is queued **per destination**. Several changes to one lesson are merged, and a cancellation supersedes other changes. A lesson only counts as new when it appears inside the part of the timetable the previous check already covered; anything beyond that horizon was simply not visible yet and is recorded quietly. The same horizon rule applies to a lesson that was already cancelled: a real cancellation inside the watched window still warns, one that only scrolls in does not.
+6. The watcher compares each appointment with the last saved record. A cancellation, removal, new lesson, or time/room/teacher/group/content change is queued **per destination**. Several changes to one lesson are merged, and a cancellation supersedes other changes. A normal lesson only counts as new when it appears inside the part of the timetable the previous check already covered; anything beyond that horizon was simply not visible yet and is recorded quietly. A cancelled lesson is the exception: when it first appears, it is announced even if it only just scrolled into the window, because the cancellation itself is news.
 7. A destination that is quiet, disabled, filtered out, or failing keeps its own queue. A delivered destination does not repeat the warning when the other retries. Queues survive a restart.
 8. The first check after connecting records the baseline and sends nothing for pre-existing lessons. Later checks warn about new changes. After the app was off for a while, lessons beyond the last watched window are recorded quietly instead of being announced as new.
 9. If five or more lessons vanish in one check, removals are held for one confirmation check before pushing, so a temporary empty response cannot flood the phone.
