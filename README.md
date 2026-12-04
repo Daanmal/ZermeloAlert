@@ -49,13 +49,13 @@ All of this is free. You do not need an account for ntfy, and you do not need a 
 | **ntfy** | [ntfy.sh/app](https://ntfy.sh/app) | Sends notifications to each phone or computer. |
 | **A Zermelo link code** | Your school's Zermelo portal | Lets the app read a timetable. One code per Zermelo account. |
 
-You also need Windows 10/11, macOS or Linux — the app runs on a computer, not on a phone or tablet; those only run the ntfy app. You need an internet connection, a computer that can stay on while you want warnings (see [Keeping it running](#keeping-it-running)), and about 10–15 minutes.
+You also need Windows 10/11, macOS or Linux — the app runs on a computer, not on a phone or tablet; those only run the ntfy app. That computer needs an internet connection and must stay on while you want warnings (see [Keeping it running](#keeping-it-running)). Setup takes about 10–15 minutes.
 
 The Windows `ZermeloAlert-Setup.exe` includes Node.js. Every other route — the `.bat` script, the macOS and Linux installer, and the manual installer — needs **Node.js 20.11 or newer**. The app's installer checks the version and explains what to do if it is missing.
 
 ## Install
 
-There are two ways to install Zermelo Alert. On Windows the automated installer is one file that includes everything. On macOS and Linux there is no one-file installer: the automated route is the installer inside the ZIP, and it needs Node.js. The manual installer is for a folder or server you manage yourself.
+Zermelo Alert has two installer routes. On Windows the automated installer is one file that includes everything. On macOS and Linux there is no one-file installer: the automated route is the installer inside the ZIP, and it needs Node.js. The manual installer is for a folder or server you manage yourself.
 
 ### Automated installer (recommended)
 
@@ -66,11 +66,11 @@ There are two ways to install Zermelo Alert. On Windows the automated installer 
 3. The installer copies the app to `%LOCALAPPDATA%\Programs\ZermeloAlert`, downloads the libraries it needs, offers a **Desktop shortcut** and **Start when I sign in** (press **Enter** to accept the recommended defaults), and opens the dashboard.
 4. Next time, use the **Zermelo Alert** shortcut. It starts in the background without a console window.
 
-Already have Node.js, or prefer a script? **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)** does the same install and needs Node.js 20.11 or newer. It downloads the app from the release, keeps `data/` and `node_modules/`, and starts the app. Stop the app with **Stop app** before running it again. Running it again is how you update the app manually; your Zermelo link, settings and warning history are kept.
+Already have Node.js, or prefer a script? **[ZermeloAlert-Setup.bat](https://github.com/Daanmal/ZermeloAlert/releases/latest/download/ZermeloAlert-Setup.bat)** does the same install and needs Node.js 20.11 or newer. It downloads the app from the release, keeps `data/` and `node_modules/`, and starts the app. Keep its window open while you want warnings; use the **Zermelo Alert** shortcut next time to run without a window. Stop the app with **Stop app** before running it again. Running it again is how you update the app manually; your Zermelo link, settings and warning history are kept.
 
 #### macOS and Linux
 
-The installer is inside the download. It needs **Node.js 20.11 or newer**; if Node.js is missing, it opens the download page for you.
+The installer is inside the download. It needs **Node.js 20.11 or newer**; if Node.js is missing, it tells you where to download it, and on macOS it opens the page for you.
 
 1. Download the [ZIP](https://github.com/Daanmal/ZermeloAlert/archive/refs/heads/main.zip) and extract it to a folder you will remember, such as Documents. Do not run the app from inside the ZIP preview.
 2. Start the installer:
@@ -189,7 +189,7 @@ The update download is tied to the release: the updater only accepts the setup s
 
 ### Requirements
 
-- Node.js **20.11 or newer**. The Windows `ZermeloAlert-Setup.exe` includes it; every other route — the `.bat` script, the ZIP and its installer, and the manual installer — uses the Node.js on your computer.
+- Node.js **20.11 or newer**, included in the Windows `ZermeloAlert-Setup.exe`; every other route needs it installed (see [What you need](#what-you-need)).
 - One direct runtime dependency, Express, installed by `npm ci` / `npm install`.
 - Outbound access to each Zermelo portal and each ntfy server.
 - No database, no build step and no external service besides Zermelo, ntfy, and GitHub for app updates.
