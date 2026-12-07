@@ -19,7 +19,7 @@ const ui = {
   showConnectForm: false,
   reconnectId: null,
   targetsDirty: false,
-  accountId: localStorage.getItem('zermelo-account') || 'all',
+  accountId: readStorage('zermelo-account') || 'all',
   update: null,
   updateChecked: false,
   updateError: null,
@@ -29,6 +29,40 @@ const ui = {
 
 const formatters = new Map()
 const byId = (id) => document.getElementById(id)
+
+const THEME_KEY = 'zermelo-theme'
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)')
+
+function readStorage(key) {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function themeChoice() {
+  const stored = readStorage(THEME_KEY)
+  return stored === 'light' || stored === 'dark' ? stored : 'system'
+}
+
+/**
+ * One rule for the three choices: an explicit Light or Dark wins, anything else
+ * follows the system. The inline script in index.html applies the same rule
+ * before the first paint, so a reload never flashes the wrong theme.
+ */
+function resolveTheme(choice) {
+  if (choice === 'light' || choice === 'dark') return choice
+  return darkQuery.matches ? 'dark' : 'light'
+}
+
+function applyTheme(choice) {
+  document.documentElement.dataset.theme = resolveTheme(choice)
+  // The browser colours its own chrome from this meta tag. Read the value from
+  // the palette, so styles.css stays the only place that names a colour.
+  const background = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+  if (background) byId('theme-color')?.setAttribute('content', background)
+}
 
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag)
@@ -885,6 +919,30 @@ async function saveSettings(body, message) {
 }
 
 function wireEvents() {
+  const themeSelect = byId('theme-select')
+  themeSelect.value = themeChoice()
+  applyTheme(themeSelect.value)
+  themeSelect.addEventListener('change', () => {
+    const choice = themeSelect.value
+    try {
+      localStorage.setItem(THEME_KEY, choice)
+    } catch {
+      // A browser that blocks storage still gets the theme for this page.
+    }
+    applyTheme(choice)
+    showToast(
+      choice === 'system'
+        ? 'Theme follows the system.'
+        : `${choice === 'dark' ? 'Dark' : 'Light'} theme on.`,
+    )
+  })
+
+  // While the choice is "Automatic", follow the system when it switches. The
+  // select is the live choice: storage may be blocked, and it may not persist.
+  darkQuery.addEventListener('change', () => {
+    if (themeSelect.value === 'system') applyTheme('system')
+  })
+
   byId('account-select').addEventListener('change', (event) => {
     ui.accountId = event.target.value
     localStorage.setItem('zermelo-account', ui.accountId)

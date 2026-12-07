@@ -2,7 +2,7 @@
 
 Zermelo Alert watches one or more Zermelo timetables and sends a push notification when a lesson is cancelled, disappears, changes, or is added. It can send to several phones or people at once, each with its own warning types, language, priority and quiet hours.
 
-It runs on your own computer. You do not need to write code: run the installer, then set everything up in the dashboard.
+It runs on your own computer. You do not need to write code: run the installer, then set everything up in the dashboard. The dashboard follows your system's light or dark appearance; the **Theme** selector in the header switches between **Automatic**, **Light** and **Dark**.
 
 **Ready to install?** Use the [automated installer](#automated-installer-recommended): one download on Windows that includes everything the app needs, or the installer inside the ZIP on macOS and Linux. Choose the [manual installer](#manual-installer-advanced) if you would rather manage the app folder yourself.
 
@@ -344,12 +344,12 @@ HOST=0.0.0.0 PORT=3000 npm start
 
 ## Publishing a release
 
-The version in `package.json` is `2.1.2`. The release workflow publishes the release by itself: bump `version` in `package.json` (and `package-lock.json`), commit, and push to `main`. The workflow tags that commit `v<version>`, runs the tests, builds the Windows setup files and publishes the GitHub release.
+The version in `package.json` is `2.2.0`. The release workflow publishes the release by itself: bump `version` in `package.json` (and `package-lock.json`), commit, and push to `main`. The workflow tags that commit `v<version>`, runs the tests, builds the Windows setup files and publishes the GitHub release.
 
 ```text
-npm version 2.1.3 --no-git-tag-version
+npm version 2.2.1 --no-git-tag-version
 git add package.json package-lock.json
-git commit -m "Release 2.1.3"
+git commit -m "Release 2.2.1"
 git push origin main
 ```
 

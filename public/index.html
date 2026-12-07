@@ -5,8 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Zermelo Alert</title>
     <meta name="description" content="Push warnings when a Zermelo lesson is cancelled, changed or removed." />
+    <meta name="theme-color" id="theme-color" content="#f5f6fa" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
+    <script>
+      // Runs after the stylesheet is ready but before the first paint, so a dark
+      // dashboard never flashes white and the browser chrome gets the right colour.
+      ;(() => {
+        let stored = ''
+        try {
+          stored = localStorage.getItem('zermelo-theme') || ''
+        } catch {
+          // Storage is blocked; follow the system below.
+        }
+        const choice = stored === 'light' || stored === 'dark' ? stored : 'system'
+        const dark =
+          choice === 'dark' ||
+          (choice === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        const background = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+        if (background) document.getElementById('theme-color').setAttribute('content', background)
+      })()
+    </script>
   </head>
   <body>
     <header class="topbar">
@@ -38,6 +58,14 @@
             <select id="account-select"></select>
           </label>
           <div id="status-pill" class="pill" role="status" aria-live="polite">Loading…</div>
+          <label class="theme-picker">
+            <span>Theme</span>
+            <select id="theme-select" aria-label="Theme">
+              <option value="system">Automatic</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
         </div>
       </div>
     </header>
